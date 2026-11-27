@@ -82,10 +82,23 @@ def cover_clash_dates(profile, start, end):
     )
 
 
-def eligible_assignees(applicant):
-    """Active colleagues who may be offered the work (everyone active except the applicant)."""
+def eligible_assignees(applicant, target_dates):
+    """Active colleagues in the same department who are not on leave on the target dates."""
+
+    on_leave_ids = LeaveDay.objects.filter(
+        staff__department=applicant.department,
+        date__in=target_dates,
+        status=LeaveDay.Status.APPROVED,
+    ).values_list("staff_id", flat=True)
+
     return (
-        StaffProfile.objects.filter(is_active=True, user__is_active=True).exclude(pk=applicant.pk)
+        StaffProfile.objects.filter(
+            is_active=True,
+            user__is_active=True,
+            department=applicant.department,
+        )
+        .exclude(pk=applicant.pk)
+        .exclude(pk__in=on_leave_ids)
         .select_related("user", "department")
         .order_by("user__first_name", "user__last_name", "employee_id")
     )
@@ -130,6 +143,10 @@ def _advance_if_complete(leave):
     leave.save(update_fields=["status", "updated_at"])
     logger.info("audit action=LEAVE_UPDATED id=%s detail=workload_complete status=%s", leave.pk, leave.status)
     return True
+
+
+# The public name for other modules; the workload code itself keeps using the private one.
+advance_if_complete = _advance_if_complete
 
 
 def _check_open(leave):

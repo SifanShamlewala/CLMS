@@ -30,8 +30,13 @@
     <div class="col"><div class="text-muted small">Days counted</div><div class="h5 mb-0">{{ totals.counted|floatformat:"-1" }}</div></div>
     <div class="col"><div class="text-muted small">Paid</div><div class="h5 mb-0">{{ totals.paid|floatformat:"-1" }}</div></div>
     <div class="col"><div class="text-muted small">Leave without pay</div><div class="h5 mb-0">{{ totals.lwp|floatformat:"-1" }}</div></div>
+    {% if totals.reversed %}
+    <div class="col"><div class="text-muted small">Reversed</div><div class="h5 mb-0">{{ totals.reversed|floatformat:"-1" }}</div></div>
+    <div class="col"><div class="text-muted small">Returned to balance</div><div class="h5 mb-0">{{ totals.restored|floatformat:"-1" }}</div></div>
+    {% endif %}
   </div>
-  <p class="text-muted small mt-2 mb-0">Totals are added up from the day rows below. Until the final approval, the paid and unpaid split is an estimate.</p>
+  <p class="text-muted small mt-2 mb-0">Totals are added up from the day rows below.
+    {% if application.status == "APPROVED" %}Reversed days stay in these totals and are also shown separately.{% else %}Until the final approval, the paid and unpaid split is an estimate.{% endif %}</p>
 </div>
 {% endif %}
 
@@ -48,8 +53,12 @@
           {% if not d.is_counted %}<span class="badge text-bg-secondary">Not counted</span>
           {% elif d.is_lwp %}<span class="badge text-bg-warning">Leave without pay</span>
           {% else %}<span class="badge text-bg-success">Paid</span>{% endif %}
+          {% if d.status == "REVERSED" and d.paid_deducted %}<span class="small text-muted">returned</span>{% endif %}
         </td>{% endif %}
-        <td>{{ d.get_status_display }}</td>
+        <td>{{ d.get_status_display }}
+          {% if sees_balance and d.status == "REVERSED" and d.reverse_reason %}<div class="small text-muted">“{{ d.reverse_reason }}”</div>{% endif %}
+          {% if sees_balance and d.is_counted and d.holiday and d.status != "REVERSED" %}<div class="small text-warning-emphasis">Holiday added after approval: {{ d.holiday.name }}. The balance was not changed.</div>{% endif %}
+        </td>
       </tr>
     {% endfor %}
     </tbody>
@@ -59,6 +68,8 @@
 {% if cover %}{% include "partials/workload_panel.html" %}{% endif %}
 
 {% include "partials/review_panel.html" %}
+
+{% if reversal %}{% include "partials/reversal_panel.html" %}{% endif %}
 
 {% if can_cancel %}
 <h2 class="h5 mt-4">Cancel this application</h2>

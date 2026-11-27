@@ -219,33 +219,58 @@ def create_holiday(*, data, actor):
     require_administrator(actor)
     year = parse_object(AcademicYear.objects.all(), data.get("academic_year"), "academic_year", "academic year")
     cleaned = _clean_holiday(data, year)
-    try:
-        with transaction.atomic():
-            _ensure_holiday_free(year, cleaned["date"])
-            holiday = Holiday.objects.create(academic_year=year, created_by=actor, **cleaned)
-    except IntegrityError:
-        raise DomainError({"date": _duplicate_holiday_message(year)}) from None
+    with transaction.atomic():
+        try:
+            with transaction.atomic():
+                _ensure_holiday_free(year, cleaned["date"])
+                holiday = Holiday.objects.create(academic_year=year, created_by=actor, **cleaned)
+        except IntegrityError:
+            raise DomainError({"date": _duplicate_holiday_message(year)}) from None
+        # Decision G7: adding the holiday and adjusting existing leave stand or fall together.
+        holiday.adjustment = _adjust_leave(holiday, actor)
     logger.info(
         "audit action=HOLIDAY_ADDED id=%s date=%s year=%s by=%s",
         holiday.pk, holiday.date, year.pk, actor.pk,
     )
-    # Phase 6 hook: pending applications are recalculated and approved ones
-    # flagged (HOLIDAY_ADJUSTED) once leave days exist.
     return holiday
+
+
+def _adjust_leave(holiday, actor):
+    """Recalculate pending leave and flag approved leave on the holiday's date (decision G7)."""
+    from leaves.holiday_adjustment import adjust_for_holiday  # leaves depends on this app, not the reverse
+
+    return adjust_for_holiday(holiday, actor)
+
+
+def describe_adjustment(summary):
+    """A short sentence for the screen, or an empty string when nothing was affected."""
+    parts = []
+    if summary["recalculated"]:
+        parts.append(f"{summary['recalculated']} pending application(s) recalculated")
+    if summary["cancelled"]:
+        parts.append(f"{summary['cancelled']} cancelled because no working day was left")
+    if summary["flagged"]:
+        parts.append(f"{summary['flagged']} approved day(s) flagged, balances unchanged")
+    return ("; ".join(parts) + ".") if parts else ""
 
 
 def update_holiday(*, holiday, data, actor):
     require_administrator(actor)
     year = holiday.academic_year
     cleaned = _clean_holiday(data, year)
-    try:
-        with transaction.atomic():
-            _ensure_holiday_free(year, cleaned["date"], exclude_pk=holiday.pk)
-            holiday.name = cleaned["name"]
-            holiday.date = cleaned["date"]
-            holiday.save(update_fields=["name", "date"])
-    except IntegrityError:
-        raise DomainError({"date": _duplicate_holiday_message(year)}) from None
+    moved = cleaned["date"] != holiday.date
+    with transaction.atomic():
+        try:
+            with transaction.atomic():
+                _ensure_holiday_free(year, cleaned["date"], exclude_pk=holiday.pk)
+                holiday.name = cleaned["name"]
+                holiday.date = cleaned["date"]
+                holiday.save(update_fields=["name", "date"])
+        except IntegrityError:
+            raise DomainError({"date": _duplicate_holiday_message(year)}) from None
+        # Moving a holiday onto a new date is treated like adding it there. Leave days that were
+        # adjusted for the old date are left as they are (see leaves/holiday_adjustment.py).
+        holiday.adjustment = _adjust_leave(holiday, actor) if moved else {"recalculated": 0, "flagged": 0, "cancelled": 0}
     logger.info("audit action=HOLIDAY_UPDATED id=%s by=%s", holiday.pk, actor.pk)
     return holiday
 

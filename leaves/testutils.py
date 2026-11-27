@@ -117,3 +117,40 @@ class ApprovalTestCase(WorkloadTestCase):
     def refreshed(self, leave):
         leave.refresh_from_db()
         return leave
+
+
+class ReversalTestCase(ApprovalTestCase):
+    """An approved leave for Asha (Monday to Friday, all paid), with 'today' moved to a chosen date."""
+
+    TODAY = TUE  # so Wednesday to Friday are in the future
+
+    def setUp(self):
+        super().setUp()
+        self.move_today(self.TODAY)
+        self.leave = self.approved()
+
+    def move_today(self, day):
+        from unittest import mock
+        patcher = mock.patch("leaves.reversal.today", return_value=day)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def approved(self, person=None, **extra):
+        """Apply with no cover, then head and Principal approve."""
+        from leaves import approvals
+        leave = self.pending_principal(person, **extra)
+        approvals.decide_leave(application=leave, decision="approve", remarks="", actor=self.principal.user)
+        leave.refresh_from_db()
+        return leave
+
+    def reverse(self, days, remarks="Not needed", leave=None, actor=None):
+        """``days`` are dates; they are turned into LeaveDay ids."""
+        from leaves import reversal
+        leave = leave or self.leave
+        ids = [str(leave.days.get(date=d).pk) for d in days]
+        return reversal.reverse_days(
+            application=leave, data={"days": ids, "remarks": remarks}, actor=(actor or self.principal).user
+        )
+
+    def day(self, date, leave=None):
+        return (leave or self.leave).days.get(date=date)

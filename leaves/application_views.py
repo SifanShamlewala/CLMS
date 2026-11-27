@@ -13,7 +13,7 @@ from core.permissions import get_profile, role_required
 from core.validation import DomainError
 
 from . import applications
-from . import approvals, cancellation, workload
+from . import approvals, cancellation, reversal, workload
 from .access import can_see_balance_details, can_view_application
 from .applications import APPLICANT_ROLES, days_text
 from .models import LeaveApplication, LeaveDay, LeaveWorkload, StaffLeaveBalance
@@ -129,6 +129,7 @@ def _detail_context(request, application, errors=None, values=None):
     days = list(application.days.select_related("holiday").order_by("date"))
     counted = sum((d.fraction for d in days if d.is_counted), 0)
     lwp = sum((d.fraction for d in days if d.is_counted and d.is_lwp), 0)
+    reversed_days = [d for d in days if d.status == LeaveDay.Status.REVERSED and d.is_counted]
     profile = get_profile(request.user)
     is_owner = profile is not None and profile == application.applicant
     sees_balance = can_see_balance_details(request.user, application)
@@ -146,7 +147,13 @@ def _detail_context(request, application, errors=None, values=None):
         "decision_stage": stage,
         "can_approve_now": stage is not None,
         "effect": approvals.final_effect(application) if stage == approvals.PRINCIPAL_STAGE else None,
-        "totals": {"counted": counted, "lwp": lwp, "paid": counted - lwp},
+        "totals": {
+            "counted": counted, "lwp": lwp, "paid": counted - lwp,
+            # Shown separately, never subtracted from what was approved (spec section 14).
+            "reversed": sum((d.fraction for d in reversed_days), 0),
+            "restored": sum((d.paid_deducted for d in reversed_days), 0),
+        },
+        "reversal": _reversal_context(profile, application),
         "next_step": next_step_text(application.status),
         "is_owner": is_owner,
         "sees_balance": sees_balance,
@@ -154,6 +161,15 @@ def _detail_context(request, application, errors=None, values=None):
         "errors": errors or {},
         "values": values or {},
     }
+
+
+def _reversal_context(profile, application):
+    """The Principal's reversal form: only for an approved leave that still has future days."""
+    if profile is None or not profile.is_active or profile.role != StaffProfile.Role.PRINCIPAL:
+        return None
+    if application.status != LeaveApplication.Status.APPROVED:
+        return None
+    return {"days": reversal.reversible_days(application)}
 
 
 def _cover_context(application, days, is_owner, values):
@@ -167,6 +183,7 @@ def _cover_context(application, days, is_owner, values):
     for row in rows:
         by_day.setdefault(row.leave_day_id, []).append(row)
     needed = [d for d in days if d.workload_required and d.is_counted]
+    target_dates = [d.date for d in needed]
     required_count, covered_count = workload.cover_summary(application)
     can_arrange = is_owner and application.status == LeaveApplication.Status.WORKLOAD_PENDING
     checked = set(values.getlist("dates")) if hasattr(values, "getlist") else set()
@@ -180,7 +197,7 @@ def _cover_context(application, days, is_owner, values):
         "can_arrange": can_arrange,
         "assignee_options": [
             (p.pk, f"{workload.person_name(p)} ({p.department.name})")
-            for p in workload.eligible_assignees(application.applicant)
+            for p in workload.eligible_assignees(application.applicant, target_dates)
         ] if can_arrange else [],
     }
 
@@ -249,4 +266,22 @@ def leave_cancel(request, pk):
         messages.error(request, exc.message)
     else:
         messages.success(request, f"Leave #{application.pk} cancelled. Its dates are free again.")
+    return redirect("leave_detail", pk=application.pk)
+
+
+@login_required
+@require_http_methods(["POST"])
+def leave_reverse(request, pk):
+    application = _visible_application(request, pk)
+    try:
+        result = reversal.reverse_days(application=application, data=request.POST, actor=request.user)
+    except DomainError as exc:
+        context = _detail_context(request, application, errors=exc.errors, values=request.POST)
+        return render(request, "leaves/leave_detail.html", context)
+    count = len(result["days"])
+    restored = f"{result['restored'].normalize():f}"
+    messages.success(request, (
+        f"Reversed {count} day{'' if count == 1 else 's'}. "
+        + (f"{restored} day{'' if restored == '1' else 's'} returned to the balance." if result["restored"] else "Nothing needed to be returned to the balance.")
+    ))
     return redirect("leave_detail", pk=application.pk)

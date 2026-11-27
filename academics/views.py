@@ -174,7 +174,7 @@ def holiday_create(request):
             holiday = services.create_holiday(data=request.POST, actor=request.user)
         except DomainError as exc:
             return render(request, HOLIDAY_FORM, {**context, "errors": exc.errors, "values": request.POST})
-        messages.success(request, f"Holiday “{holiday.name}” added.")
+        messages.success(request, f"Holiday “{holiday.name}” added. {services.describe_adjustment(holiday.adjustment)}".strip())
         return _to_calendar(holiday.academic_year)
     _, selected = _selected_year(request)
     values = {"academic_year": str(selected.pk)} if selected else {}
@@ -191,7 +191,7 @@ def holiday_edit(request, pk):
             services.update_holiday(holiday=holiday, data=request.POST, actor=request.user)
         except DomainError as exc:
             return render(request, HOLIDAY_FORM, {**context, "errors": exc.errors, "values": request.POST})
-        messages.success(request, f"Holiday “{holiday.name}” updated.")
+        messages.success(request, f"Holiday “{holiday.name}” updated. {services.describe_adjustment(holiday.adjustment)}".strip())
         return _to_calendar(holiday.academic_year)
     values = {"name": holiday.name, "date": holiday.date.isoformat()}
     return render(request, HOLIDAY_FORM, {**context, "errors": {}, "values": values})

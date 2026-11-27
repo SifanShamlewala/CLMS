@@ -1,0 +1,27 @@
+{% load form_tags %}
+{% comment %}The Principal's day reversal form. Needs: application, reversal (days), errors, values.{% endcomment %}
+<h2 class="h5 mt-4">Reverse days</h2>
+<div class="card card-body mb-4" style="max-width: 760px">
+  {% if errors.form %}<div class="alert alert-danger" role="alert">{{ errors.form }}</div>{% endif %}
+  {% if reversal.days %}
+  <p class="mb-2">Only days still in the future can be reversed. A paid day goes back to the balance; leave without pay is never returned. Cover requests for the day are closed.</p>
+  <form method="post" action="{% url 'leave_reverse' application.pk %}" class="mb-0" novalidate>
+    {% csrf_token %}
+    <div class="mb-3">
+      <div class="form-label">Days to reverse <span class="text-danger" aria-hidden="true">*</span></div>
+      {% for d in reversal.days %}
+      <div class="form-check">
+        <input class="form-check-input" type="checkbox" name="days" value="{{ d.pk }}" id="id_reverse_{{ d.pk }}">
+        <label class="form-check-label" for="id_reverse_{{ d.pk }}">{{ d.date|date:"D, d M Y" }}
+          <span class="text-muted small">({% if d.is_lwp %}without pay{% else %}paid, {{ d.paid_deducted|floatformat:"-1" }} returned{% endif %})</span></label>
+      </div>
+      {% endfor %}
+      {% with err=errors|get_item:"days" %}{% if err %}<div class="text-danger small mt-1">{{ err }}</div>{% endif %}{% endwith %}
+    </div>
+    {% include "partials/field.html" with name="remarks" label="Reason" required=True maxlength=300 %}
+    <button class="btn btn-outline-danger" type="submit">Reverse selected days</button>
+  </form>
+  {% else %}
+  <p class="mb-0 text-muted">No day of this leave can be reversed now. Only counted days after today are eligible.</p>
+  {% endif %}
+</div>
