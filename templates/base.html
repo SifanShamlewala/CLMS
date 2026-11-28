@@ -37,6 +37,14 @@
       {% endif %}
     </ul>
     {% endif %}
+    {% if profile or is_administrator %}
+    <ul class="navbar-nav flex-wrap">
+      <li class="nav-item">
+        <a class="nav-link {% if request.resolver_match.url_name == 'report_index' or request.resolver_match.url_name == 'report_page' %}active{% endif %}"
+           href="{% url 'report_index' %}">Reports</a>
+      </li>
+    </ul>
+    {% endif %}
     {% if is_administrator %}
     <ul class="navbar-nav me-auto flex-wrap">
       <li class="nav-item">

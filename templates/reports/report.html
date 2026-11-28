@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% load report_tags %}
+{% block title %}{{ result.title }} | VSCLMS{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-1">
+  <h1 class="h4 mb-0">{{ result.title }}</h1>
+  <a class="btn btn-outline-secondary btn-sm" href="{% url 'report_index' %}">All reports</a>
+</div>
+<p class="text-muted">{{ spec.summary }} Showing {{ scope.label }}{% if year %}, academic year {{ year.name }}{% endif %}.</p>
+
+{% if errors %}
+<div class="alert alert-warning" role="alert">
+  {% for message in errors.values %}{{ message }} {% endfor %}The default choice was used instead.
+</div>
+{% endif %}
+
+<form method="get" class="card card-body mb-3">
+  <div class="row g-2 align-items-end">
+    <div class="col-md-3">{% include "partials/select.html" with name="year" label="Academic year" options=year_options values=values errors=None %}</div>
+    <div class="col-md-3">{% include "partials/select.html" with name="leave_type" label="Leave type" options=type_options blank="All leave types" values=values errors=None %}</div>
+    {% if department_options %}
+    <div class="col-md-3">{% include "partials/select.html" with name="department" label="Department" options=department_options blank="All departments" values=values errors=None %}</div>
+    {% endif %}
+    {% if "status" in spec.fields %}
+    <div class="col-md-3">{% include "partials/select.html" with name="status" label="Status" options=status_options blank="All statuses" values=values errors=None %}</div>
+    {% endif %}
+    {% if "date_from" in spec.fields %}
+    <div class="col-md-3 mb-3"><label class="form-label" for="id_date_from">From date</label><input class="form-control" type="date" id="id_date_from" name="date_from" value="{{ date_from }}"></div>
+    <div class="col-md-3 mb-3"><label class="form-label" for="id_date_to">To date</label><input class="form-control" type="date" id="id_date_to" name="date_to" value="{{ date_to }}"></div>
+    {% endif %}
+    <div class="col-md-2 mb-3"><button class="btn btn-outline-primary w-100" type="submit">Apply</button></div>
+  </div>
+</form>
+
+{% for note in result.notes %}<div class="alert alert-info py-2">{{ note }}</div>{% endfor %}
+
+{% for table in result.tables %}
+<div class="d-flex justify-content-between align-items-center mt-4 mb-2">
+  <h2 class="h6 mb-0">{{ table.title }}</h2>
+  <a class="btn btn-outline-success btn-sm" href="{% url 'report_csv' spec.slug %}?{{ query }}{% if query %}&amp;{% endif %}table={{ forloop.counter0 }}">Download CSV</a>
+</div>
+{% if table.note %}<p class="text-muted small mb-2">{{ table.note }}</p>{% endif %}
+{% if table.rows %}
+<div class="table-responsive">
+  <table class="table table-sm table-hover align-middle bg-white border">
+    <thead class="table-light">
+      <tr>{% for col in table.columns %}<th{% if col.kind == "days" or col.kind == "int" %} class="text-end"{% endif %}>{{ col.label }}</th>{% endfor %}</tr>
+    </thead>
+    <tbody>
+    {% for row in table.shown %}
+      <tr>
+      {% for col in table.columns %}
+        {% cell row col as text %}
+        <td{% if col.kind == "days" or col.kind == "int" %} class="text-end"{% endif %}>{% if col.key == "check" and text == "Mismatch" %}<span class="badge text-bg-danger">Mismatch</span>{% else %}{{ text }}{% endif %}</td>
+      {% endfor %}
+      </tr>
+    {% endfor %}
+    </tbody>
+    {% if table.totals %}
+    <tfoot class="table-light fw-semibold">
+      <tr>
+      {% for col in table.columns %}
+        {% total_cell table col as total %}
+        <td{% if col.kind == "days" or col.kind == "int" %} class="text-end"{% endif %}>{% if forloop.first %}Total{% else %}{{ total }}{% endif %}</td>
+      {% endfor %}
+      </tr>
+    </tfoot>
+    {% endif %}
+  </table>
+</div>
+{% if table.hidden %}<p class="text-muted small">Showing the first {{ limit }} rows. {{ table.hidden }} more are in the CSV file.</p>{% endif %}
+{% else %}
+<div class="card card-body text-center text-muted py-4">Nothing to show for these choices.</div>
+{% endif %}
+{% endfor %}
+{% endblock %}
