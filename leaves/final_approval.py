@@ -15,7 +15,10 @@ from decimal import Decimal
 
 from django.utils import timezone
 
+from core import audit
+
 from .day_engine import DayPlan, allocate_leave
+from . import notifications
 from .models import BalanceTransaction, LeaveApplication, LeaveApprovalLog, LeaveDay, StaffLeaveBalance
 
 logger = logging.getLogger("vsclms.leave")
@@ -88,16 +91,21 @@ def finalize_approval(leave, *, actor, auto=False, remarks=""):
         "is_principal_auto_approved", "updated_at",
     ])
 
+    # The decision, then the outcome with its paid / unpaid summary, then the balance movement.
     action = Action.PRINCIPAL_AUTO_APPROVED if auto else Action.PRINCIPAL_APPROVED
-    LeaveApprovalLog.objects.create(leave=leave, action_by=actor, action=action, remarks=remarks)
-    logger.info("audit action=%s id=%s by=%s", action, leave.pk, actor.pk)
-    logger.info(
-        "audit action=LEAVE_APPROVED id=%s paid=%s lwp=%s status_before=%s status_after=%s",
-        leave.pk, paid_total, lwp_total, "PRINCIPAL_PENDING", Status.APPROVED,
+    audit.record(
+        action, actor=actor, leave=leave, remarks=remarks,
+        before={"status": Status.PRINCIPAL_PENDING}, after={"status": Status.APPROVED},
+    )
+    audit.record(
+        "LEAVE_APPROVED", actor=actor, leave=leave,
+        before={"status": Status.PRINCIPAL_PENDING},
+        after={"status": Status.APPROVED, "paid": paid_total, "lwp": lwp_total, "balance_after": leave.balance_after},
     )
     if ledger:
-        logger.info(
-            "audit action=BALANCE_DEDUCTED leave=%s balance=%s deducted=%s before=%s after=%s",
-            leave.pk, balance.pk, paid_total, available, leave.balance_after,
+        audit.record(
+            "BALANCE_DEDUCTED", actor=actor, leave=leave, target=f"Balance #{balance.pk}",
+            before={"remaining": available}, after={"remaining": leave.balance_after, "deducted": paid_total},
         )
+    notifications.leave_approved(leave, actor)
     return {"paid": paid_total, "lwp": lwp_total, "balance_after": leave.balance_after}

@@ -34,7 +34,9 @@ def _safe_next(request):
 
 @login_required
 def dashboard_view(request):
-    return render(request, "accounts/dashboard.html")
+    from leaves.dashboard import build  # the leaves app depends on this one, so import it late
+
+    return render(request, "accounts/dashboard.html", build(request.user))
 
 
 @require_http_methods(["GET", "POST"])

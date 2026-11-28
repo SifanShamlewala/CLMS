@@ -106,13 +106,30 @@ class ApprovalTestCase(WorkloadTestCase):
         head = leave.applicant.department.hod
         return approvals.decide_leave(application=leave, decision="approve", remarks="", actor=head.user)
 
+    def approved(self, person=None, **extra):
+        """Apply with no cover, then head and Principal approve."""
+        from leaves import approvals
+        leave = self.pending_principal(person, **extra)
+        approvals.decide_leave(application=leave, decision="approve", remarks="", actor=self.principal.user)
+        leave.refresh_from_db()
+        return leave
+
     def decide(self, leave, person, decision, remarks=""):
         from leaves import approvals
         return approvals.decide_leave(application=leave, decision=decision, remarks=remarks, actor=person.user)
 
+    # The audit trail also records creation, cover, outcome and balance rows. Tests about decisions
+    # look at the decision rows only; tests about the full trail query LeaveApprovalLog directly.
+    DECISION_ACTIONS = (
+        "HOD_APPROVED", "HOD_REJECTED", "PRINCIPAL_APPROVED", "PRINCIPAL_REJECTED",
+        "PRINCIPAL_AUTO_APPROVED", "LEAVE_CANCELLED", "LEAVE_PARTIALLY_REVERSED", "HOLIDAY_ADJUSTED",
+    )
+
     def logs(self, leave):
+        """The decision rows of a leave, oldest first."""
         from leaves.models import LeaveApprovalLog
-        return list(LeaveApprovalLog.objects.filter(leave=leave).values_list("action", flat=True))
+        rows = LeaveApprovalLog.objects.filter(leave=leave, action__in=self.DECISION_ACTIONS)
+        return list(rows.values_list("action", flat=True))
 
     def refreshed(self, leave):
         leave.refresh_from_db()
@@ -135,14 +152,6 @@ class ReversalTestCase(ApprovalTestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def approved(self, person=None, **extra):
-        """Apply with no cover, then head and Principal approve."""
-        from leaves import approvals
-        leave = self.pending_principal(person, **extra)
-        approvals.decide_leave(application=leave, decision="approve", remarks="", actor=self.principal.user)
-        leave.refresh_from_db()
-        return leave
-
     def reverse(self, days, remarks="Not needed", leave=None, actor=None):
         """``days`` are dates; they are turned into LeaveDay ids."""
         from leaves import reversal
@@ -154,3 +163,18 @@ class ReversalTestCase(ApprovalTestCase):
 
     def day(self, date, leave=None):
         return (leave or self.leave).days.get(date=date)
+
+
+class NotifyTestCase(ApprovalTestCase):
+    """Helpers to read the alerts a person received."""
+
+    def alerts(self, person, kind=None):
+        """Notifications for a staff profile (or user), oldest first."""
+        from leaves.models import Notification
+        user = getattr(person, "user", person)
+        rows = Notification.objects.filter(recipient=user).order_by("created_at", "id")
+        return list(rows.filter(kind=kind) if kind else rows)
+
+    def everyone_alerted(self):
+        from leaves.models import Notification
+        return sorted(set(Notification.objects.values_list("recipient__username", flat=True)))

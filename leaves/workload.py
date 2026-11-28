@@ -19,6 +19,7 @@ from django.utils import timezone
 
 from academics.models import PolicyConfig
 from accounts.models import StaffProfile
+from core import audit
 from core.lookup import parse_object
 from core.permissions import get_profile, require_role
 from core.validation import (
@@ -26,6 +27,7 @@ from core.validation import (
 )
 
 from .models import LeaveApplication, LeaveDay, LeaveWorkload
+from . import notifications
 from .workflow import stage_after_workload
 
 logger = logging.getLogger("vsclms.leave")
@@ -82,23 +84,10 @@ def cover_clash_dates(profile, start, end):
     )
 
 
-def eligible_assignees(applicant, target_dates):
-    """Active colleagues in the same department who are not on leave on the target dates."""
-
-    on_leave_ids = LeaveDay.objects.filter(
-        staff__department=applicant.department,
-        date__in=target_dates,
-        status=LeaveDay.Status.APPROVED,
-    ).values_list("staff_id", flat=True)
-
+def eligible_assignees(applicant):
+    """Active colleagues who may be offered the work (everyone active except the applicant)."""
     return (
-        StaffProfile.objects.filter(
-            is_active=True,
-            user__is_active=True,
-            department=applicant.department,
-        )
-        .exclude(pk=applicant.pk)
-        .exclude(pk__in=on_leave_ids)
+        StaffProfile.objects.filter(is_active=True, user__is_active=True).exclude(pk=applicant.pk)
         .select_related("user", "department")
         .order_by("user__first_name", "user__last_name", "employee_id")
     )
@@ -135,13 +124,17 @@ def lock_leave(leave_id):
     return LeaveApplication.objects.select_for_update().select_related("applicant__user").get(pk=leave_id)
 
 
-def _advance_if_complete(leave):
+def _advance_if_complete(leave, actor=None):
     """Move the leave on to its review stage when the completion rule is met."""
     if leave.status != Status.WORKLOAD_PENDING or not workload_complete(leave):
         return False
     leave.status = stage_after_workload(leave.applicant.role, PolicyConfig.get())
     leave.save(update_fields=["status", "updated_at"])
-    logger.info("audit action=LEAVE_UPDATED id=%s detail=workload_complete status=%s", leave.pk, leave.status)
+    audit.record(
+        "LEAVE_UPDATED", actor=actor, leave=leave, remarks="All cover is in place",
+        before={"status": Status.WORKLOAD_PENDING}, after={"status": leave.status},
+    )
+    notifications.review_needed(leave, actor=actor)
     return True
 
 
@@ -186,12 +179,13 @@ def assign_workload(*, application, data, actor):
                 )
                 for d in dates
             ])
+            audit.record(
+                "WORKLOAD_ASSIGNED", actor=actor, leave=leave,
+                after={"assignee": person_name(assignee), "dates": dates},
+            )
+            notifications.cover_requested(leave, assignee, dates, actor)
     except IntegrityError:  # a duplicate slipped past the check at the same moment
         raise DomainError({"form": CONFLICT_MESSAGE}) from None
-    logger.info(
-        "audit action=WORKLOAD_ASSIGNED leave=%s assignee=%s dates=%s by=%s",
-        leave.pk, assignee.pk, ",".join(d.isoformat() for d in dates), actor.pk,
-    )
     return leave
 
 
@@ -243,9 +237,14 @@ def remove_workload(*, workload, actor):
         row.is_deleted = True
         row.deleted_at = timezone.now()
         row.save(update_fields=["is_deleted", "deleted_at"])
+        audit.record(
+            "LEAVE_UPDATED", actor=actor, leave=leave, remarks="Cover request withdrawn",
+            before={"assignee": person_name(row.assigned_staff), "date": row.date, "status": row.status},
+            after={"withdrawn": True},
+        )
+        notifications.cover_closed({row.assigned_staff: (leave, [row.date])}, "the applicant withdrew it", actor)
         # Taking away the one unanswered request can finish the stage.
-        _advance_if_complete(leave)
-    logger.info("audit action=LEAVE_UPDATED id=%s detail=workload_removed workload=%s by=%s", leave.pk, row.pk, actor.pk)
+        _advance_if_complete(leave, actor)
     return leave
 
 
@@ -283,31 +282,60 @@ def _accept(row, leave, remarks, profile, now):
         })
     row.status, row.remarks, row.decided_at = WStatus.ACCEPTED, text, now
     row.save(update_fields=["status", "remarks", "decided_at"])
-    logger.info("audit action=WORKLOAD_ACCEPTED leave=%s workload=%s by=%s", leave.pk, row.pk, profile.user_id)
-    _advance_if_complete(leave)
+    audit.record(
+        "WORKLOAD_ACCEPTED", actor=profile.user, leave=leave, remarks=text,
+        before={"status": WStatus.PENDING, "date": row.date}, after={"status": WStatus.ACCEPTED},
+    )
+    notifications.cover_answered(leave, row, True, text, profile.user)
+    _advance_if_complete(leave, profile.user)
 
 
 def _reject(row, leave, remarks, now):
     text = required_text(remarks, "remarks", MAX_REMARKS, "Remarks")
     row.status, row.remarks, row.decided_at = WStatus.REJECTED, text, now
     row.save(update_fields=["status", "remarks", "decided_at"])
+    actor = row.assigned_staff.user
+    audit.record(
+        "WORKLOAD_REJECTED", actor=actor, leave=leave, remarks=text,
+        before={"status": WStatus.PENDING, "date": row.date}, after={"status": WStatus.REJECTED},
+    )
     # Decision D11: any rejection rejects the leave.
-    reject_leave(leave, now, keep=row)
-    logger.info("audit action=WORKLOAD_REJECTED leave=%s workload=%s by=%s", leave.pk, row.pk, row.assigned_staff.user_id)
-    logger.info("audit action=LEAVE_REJECTED id=%s reason=workload_rejected", leave.pk)
+    reject_leave(leave, now, keep=row, actor=actor, reason="a colleague rejected cover")
+    notifications.cover_answered(leave, row, False, text, actor)
 
 
-def reject_leave(leave, now, keep=None):
+def close_active_cover(requests, now, actor, reason):
+    """Close open cover requests (cancelled, kept as history) and tell each colleague why."""
+    rows = list(requests.select_related(
+        "assigned_staff__user", "leave_day__leave__applicant__user", "leave_day__leave__leave_type"
+    ))
+    if not rows:
+        return 0
+    LeaveWorkload.objects.filter(pk__in=[r.pk for r in rows]).update(status=WStatus.CANCELLED, decided_at=now)
+    grouped = {}
+    for row in rows:
+        leave, dates = grouped.setdefault(row.assigned_staff, (row.leave_day.leave, []))
+        dates.append(row.date)
+    notifications.cover_closed(grouped, reason, actor)
+    return len(rows)
+
+
+def reject_leave(leave, now, keep=None, actor=None, reason="the leave was rejected"):
     """Close a leave as REJECTED, whoever rejected it (a colleague, the head or the Principal).
 
     Its dates are free again (days REJECTED, no longer blocking overlap) and every
     open cover request is cancelled but kept as history. ``keep`` is a request that
     must not be touched because the caller has just set it itself.
     """
+    before = leave.status
     leave.status, leave.decided_at = Status.REJECTED, now
     leave.save(update_fields=["status", "decided_at", "updated_at"])
     leave.days.update(status=LeaveDay.Status.REJECTED, blocks_overlap=False)
     open_requests = active_workloads().filter(leave_day__leave=leave)
     if keep is not None:
         open_requests = open_requests.exclude(pk=keep.pk)
-    open_requests.update(status=WStatus.CANCELLED, decided_at=now)
+    close_active_cover(open_requests, now, actor, f"the leave was rejected ({reason})")
+    audit.record(
+        "LEAVE_REJECTED", actor=actor, leave=leave, remarks=reason,
+        before={"status": before}, after={"status": Status.REJECTED},
+    )

@@ -12,11 +12,12 @@ from django.db import transaction
 from django.utils import timezone
 
 from accounts.models import StaffProfile
+from core import audit
 from core.permissions import get_profile, require_role
 from core.validation import DomainError, optional_text
 
 from .models import LeaveApplication, LeaveApprovalLog, LeaveDay, LeaveWorkload
-from .workload import active_workloads, lock_leave
+from .workload import active_workloads, close_active_cover, lock_leave
 
 logger = logging.getLogger("vsclms.leave")
 
@@ -52,15 +53,16 @@ def cancel_leave(*, application, remarks, actor):
                 )
             })
         now = timezone.now()
+        before = leave.status
         leave.status, leave.decided_at = Status.CANCELLED, now
         leave.save(update_fields=["status", "decided_at", "updated_at"])
         # The dates are free again; open cover requests are closed but kept as history.
         leave.days.update(status=LeaveDay.Status.CANCELLED, blocks_overlap=False)
-        active_workloads().filter(leave_day__leave=leave).update(
-            status=LeaveWorkload.Status.CANCELLED, decided_at=now
+        close_active_cover(
+            active_workloads().filter(leave_day__leave=leave), now, actor, "the applicant cancelled the leave"
         )
-        LeaveApprovalLog.objects.create(
-            leave=leave, action_by=actor, action=LeaveApprovalLog.Action.LEAVE_CANCELLED, remarks=text
+        audit.record(
+            "LEAVE_CANCELLED", actor=actor, leave=leave, remarks=text,
+            before={"status": before}, after={"status": Status.CANCELLED},
         )
-    logger.info("audit action=LEAVE_CANCELLED id=%s by=%s", leave.pk, actor.pk)
     return leave

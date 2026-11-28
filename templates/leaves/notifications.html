@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Notifications | VSCLMS{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h1 class="h4 mb-0">Notifications</h1>
+  <div class="d-flex align-items-center gap-3">
+    <span class="text-muted">{{ unread_total }} unread</span>
+    {% if unread_total %}
+    <form method="post" action="{% url 'notification_read_all' %}" class="mb-0">
+      {% csrf_token %}
+      <button class="btn btn-sm btn-outline-secondary" type="submit">Mark all as read</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+<form method="get" class="card card-body mb-3">
+  <div class="row g-2 align-items-end">
+    <div class="col-md-4">{% include "partials/select.html" with name="status" label="Show" options=status_options blank="Everything" values=filters errors=None %}</div>
+    <div class="col-md-2 mb-3"><button class="btn btn-outline-primary w-100" type="submit">Filter</button></div>
+  </div>
+</form>
+
+{% if page_obj.object_list %}
+<ul class="list-group mb-3">
+  {% for n in page_obj %}
+  <li class="list-group-item d-flex justify-content-between align-items-start gap-3 {% if not n.is_read %}list-group-item-warning{% endif %}">
+    <div>
+      <div><strong>{{ n.title }}</strong> {% if not n.is_read %}<span class="badge text-bg-warning">New</span>{% endif %}</div>
+      <div>{{ n.message }}</div>
+      <div class="small text-muted">{{ n.created_at|date:"d M Y, H:i" }}</div>
+    </div>
+    <form method="post" action="{% url 'notification_open' n.pk %}" class="mb-0">
+      {% csrf_token %}
+      <button class="btn btn-sm btn-outline-primary" type="submit">{% if n.url %}Open{% else %}Mark read{% endif %}</button>
+    </form>
+  </li>
+  {% endfor %}
+</ul>
+{% include "partials/pagination.html" %}
+{% else %}
+<div class="card card-body text-center py-5"><p class="mb-0">Nothing here.{% if filters.status == "unread" %} You have no unread notifications.{% endif %}</p></div>
+{% endif %}
+{% endblock %}

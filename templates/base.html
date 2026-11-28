@@ -71,12 +71,17 @@
         <a class="nav-link {% if 'policy' in request.resolver_match.url_name %}active{% endif %}"
            href="{% url 'policy_edit' %}">Policy</a>
       </li>
+      <li class="nav-item">
+        <a class="nav-link {% if request.resolver_match.url_name == 'audit_list' %}active{% endif %}"
+           href="{% url 'audit_list' %}">Audit log</a>
+      </li>
     </ul>
     {% else %}
     <div class="me-auto"></div>
     {% endif %}
     <form method="post" action="{% url 'logout' %}" class="d-flex align-items-center gap-3 mb-0">
       {% csrf_token %}
+      <a class="btn btn-outline-light btn-sm" href="{% url 'notification_list' %}">Notifications{% if unread_notifications %} <span class="badge text-bg-danger">{{ unread_notifications }}</span>{% endif %}</a>
       <span class="text-light small">{{ user.get_username }}</span>
       <button class="btn btn-outline-light btn-sm" type="submit">Log out</button>
     </form>

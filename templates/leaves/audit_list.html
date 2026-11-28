@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Audit log | VSCLMS{% endblock %}
+{% block content %}
+<h1 class="h4 mb-3">Audit log</h1>
+<p class="text-muted">Every change is recorded here, with who did it and when. Entries can only be added, never changed or removed.</p>
+
+<form method="get" class="card card-body mb-3">
+  <div class="row g-2 align-items-end">
+    <div class="col-md-4">{% include "partials/select.html" with name="action" label="What happened" options=action_options blank="Everything" values=filters errors=None %}</div>
+    <div class="col-md-3">{% include "partials/field.html" with name="leave" label="Leave number" values=filters errors=None %}</div>
+    <div class="col-md-2 mb-3"><button class="btn btn-outline-primary w-100" type="submit">Filter</button></div>
+  </div>
+</form>
+
+{% if page_obj.object_list %}
+<div class="table-responsive">
+  <table class="table table-sm align-middle bg-white border">
+    <thead class="table-light"><tr><th>When</th><th>Who</th><th>What</th><th>About</th><th>Remarks</th><th>Before and after</th></tr></thead>
+    <tbody>
+    {% for row in page_obj %}
+      <tr>
+        <td class="text-nowrap">{{ row.created_at|date:"d M Y, H:i" }}</td>
+        <td>{% if row.action_by %}{{ row.action_by.get_full_name|default:row.action_by.get_username }}{% else %}System{% endif %}</td>
+        <td>{{ row.get_action_display }}</td>
+        <td>{% if row.leave_id %}<a href="{% url 'leave_detail' row.leave_id %}">Leave #{{ row.leave_id }}</a>{% else %}{{ row.target }}{% endif %}</td>
+        <td>{{ row.remarks }}</td>
+        <td class="small text-muted">{% if row.before %}{{ row.before }}{% endif %}{% if row.before and row.after %} &rarr; {% endif %}{% if row.after %}{{ row.after }}{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% include "partials/pagination.html" %}
+{% else %}
+<div class="card card-body text-center py-5"><p class="mb-0">Nothing recorded for this filter.</p></div>
+{% endif %}
+{% endblock %}

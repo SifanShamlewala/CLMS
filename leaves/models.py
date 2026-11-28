@@ -8,6 +8,7 @@ or a service forgets a rule.
 from decimal import Decimal
 
 from django.conf import settings
+from django.core.serializers.json import DjangoJSONEncoder
 from django.db import models
 from django.db.models import F, Q
 
@@ -250,10 +251,9 @@ class AppendOnlyModel(models.Model):
 
 
 class LeaveApprovalLog(AppendOnlyModel):
-    """One row for each decision or step on a leave. Rows are only ever added.
+    """The audit trail: one row for each decision, step or setup change. Rows are only ever added.
 
-    Day 8 writes the head-of-department and Principal decisions here (with the
-    reviewer's remarks). Day 11 adds the remaining steps.
+    Written inside the same transaction as the change it records (see ``core/audit.py``).
     """
 
     class Action(models.TextChoices):
@@ -285,8 +285,26 @@ class LeaveApprovalLog(AppendOnlyModel):
         BALANCE_ADJUSTED = "BALANCE_ADJUSTED"
         ACADEMIC_YEAR_ACTIVATED = "ACADEMIC_YEAR_ACTIVATED"
         STAFF_ROLE_CHANGED = "STAFF_ROLE_CHANGED"
+        # Added on Day 11 so that every former console audit line has a name (spec section 13:
+        # "add explicit audit action values where needed and document them").
+        ACADEMIC_YEAR_CREATED = "ACADEMIC_YEAR_CREATED"
+        ACADEMIC_YEAR_UPDATED = "ACADEMIC_YEAR_UPDATED"
+        HOLIDAY_UPDATED = "HOLIDAY_UPDATED"
+        POLICY_UPDATED = "POLICY_UPDATED"
+        STAFF_CREATED = "STAFF_CREATED"
+        STAFF_UPDATED = "STAFF_UPDATED"
+        STAFF_ACTIVE_CHANGED = "STAFF_ACTIVE_CHANGED"
+        STAFF_PASSWORD_RESET = "STAFF_PASSWORD_RESET"
 
-    leave = models.ForeignKey(LeaveApplication, on_delete=models.PROTECT, related_name="approval_logs")
+    # Empty for setup events (holidays, staff, policy ...) that belong to no leave.
+    leave = models.ForeignKey(
+        LeaveApplication, on_delete=models.PROTECT, null=True, blank=True, related_name="approval_logs"
+    )
+    # What a non-leave event is about, in words, for example "Holiday: Founders Day".
+    target = models.CharField(max_length=120, blank=True)
+    # Decision D17: the state before and after the change, as JSON (never secrets).
+    before = models.JSONField(null=True, blank=True, encoder=DjangoJSONEncoder)
+    after = models.JSONField(null=True, blank=True, encoder=DjangoJSONEncoder)
     action_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
         related_name="leave_approval_logs",
@@ -353,3 +371,48 @@ class BalanceTransaction(AppendOnlyModel):
 
     def __str__(self):
         return f"{self.type} {self.amount} on balance {self.balance_id}"
+
+
+class Notification(models.Model):
+    """An alert for one person (decision D15): the in-app row is written with the change itself,
+    the email goes out only after the transaction commits, and a failed email changes nothing."""
+
+    class Kind(models.TextChoices):
+        REVIEW_NEEDED = "REVIEW_NEEDED", "Waiting for your decision"
+        COVER_REQUESTED = "COVER_REQUESTED", "Cover requested"
+        COVER_ANSWERED = "COVER_ANSWERED", "Cover answered"
+        COVER_CLOSED = "COVER_CLOSED", "Cover request closed"
+        LEAVE_PROGRESS = "LEAVE_PROGRESS", "Leave moved on"
+        LEAVE_APPROVED = "LEAVE_APPROVED", "Leave approved"
+        LEAVE_REJECTED = "LEAVE_REJECTED", "Leave rejected"
+        LEAVE_CANCELLED = "LEAVE_CANCELLED", "Leave cancelled"
+        DAYS_REVERSED = "DAYS_REVERSED", "Days reversed"
+        HOLIDAY_ADJUSTED = "HOLIDAY_ADJUSTED", "Holiday adjustment"
+
+    class EmailStatus(models.TextChoices):
+        PENDING = "PENDING", "Waiting to send"
+        SENT = "SENT", "Sent"
+        FAILED = "FAILED", "Failed"
+        SKIPPED = "SKIPPED", "No email address"
+
+    recipient = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="notifications")
+    kind = models.CharField(max_length=20, choices=Kind)
+    title = models.CharField(max_length=120)
+    message = models.CharField(max_length=400)
+    leave = models.ForeignKey(
+        LeaveApplication, on_delete=models.SET_NULL, null=True, blank=True, related_name="notifications"
+    )
+    url = models.CharField(max_length=200, blank=True)  # a path on this site, never an outside address
+    is_read = models.BooleanField(default=False)
+    read_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    email_status = models.CharField(max_length=10, choices=EmailStatus, default=EmailStatus.PENDING)
+    email_sent_at = models.DateTimeField(null=True, blank=True)
+    email_error = models.CharField(max_length=200, blank=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [models.Index(fields=["recipient", "is_read", "created_at"])]
+
+    def __str__(self):
+        return f"{self.kind} for user {self.recipient_id}"

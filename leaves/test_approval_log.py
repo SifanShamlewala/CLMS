@@ -24,12 +24,15 @@ class ApprovalLogTests(ApprovalTestCase):
     def test_rows_come_back_oldest_first(self):
         first = self.make(remarks="one")
         second = self.make(remarks="two")
-        self.assertEqual(list(self.leave.approval_logs.all()), [first, second])
+        rows = self.leave.approval_logs.filter(action=Action.HOD_APPROVED)
+        self.assertEqual(list(rows), [first, second])
 
-    def test_the_approved_action_list_is_all_there(self):
-        self.assertEqual(len(Action.values), 27)
+    def test_the_approved_action_list_is_all_there_plus_the_documented_additions(self):
+        self.assertEqual(len(Action.values), 35)  # 27 approved actions + 8 added on Day 11
         for name in ("HOD_APPROVED", "HOD_REJECTED", "PRINCIPAL_APPROVED", "PRINCIPAL_REJECTED",
-                     "PRINCIPAL_AUTO_APPROVED", "WORKLOAD_TRANSFERRED", "STAFF_ROLE_CHANGED"):
+                     "PRINCIPAL_AUTO_APPROVED", "WORKLOAD_TRANSFERRED", "STAFF_ROLE_CHANGED",
+                     "ACADEMIC_YEAR_CREATED", "ACADEMIC_YEAR_UPDATED", "HOLIDAY_UPDATED", "POLICY_UPDATED",
+                     "STAFF_CREATED", "STAFF_UPDATED", "STAFF_ACTIVE_CHANGED", "STAFF_PASSWORD_RESET"):
             self.assertIn(name, Action.values)
 
     def test_the_labels_for_the_decisions_read_well(self):
@@ -45,9 +48,10 @@ class ApprovalLogTests(ApprovalTestCase):
 
     def test_a_row_cannot_be_deleted(self):
         row = self.make()
+        count = LeaveApprovalLog.objects.count()
         with self.assertRaises(RuntimeError):
             row.delete()
-        self.assertEqual(LeaveApprovalLog.objects.count(), 1)
+        self.assertEqual(LeaveApprovalLog.objects.count(), count)
 
     def test_bulk_changes_are_refused_too(self):
         row = self.make()

@@ -15,9 +15,12 @@ from decimal import Decimal
 
 from django.utils import timezone
 
+from core import audit
+
 from .day_engine import DayPlan, allocate_leave, summarize
 from .models import LeaveApplication, LeaveApprovalLog, LeaveDay, LeaveWorkload, StaffLeaveBalance
-from .workload import active_workloads, advance_if_complete, lock_leave
+from . import notifications
+from .workload import active_workloads, advance_if_complete, close_active_cover, lock_leave
 
 logger = logging.getLogger("vsclms.leave")
 
@@ -40,28 +43,32 @@ def adjust_for_holiday(holiday, actor):
         day = leave.days.select_for_update().get(date=holiday.date)
         if not (day.is_counted and day.blocks_overlap):
             continue  # changed while we waited for the lock
+        status_before = leave.status
         if leave.status in PRE_APPROVAL and day.status == LeaveDay.Status.PENDING:
-            outcome = _recalculate(leave, day, holiday, now)
+            outcome = _recalculate(leave, day, holiday, now, actor)
             summary["cancelled" if outcome == "cancelled" else "recalculated"] += 1
             note = _recalculated_note(holiday, outcome)
         elif leave.status == Status.APPROVED and day.status == LeaveDay.Status.APPROVED:
             day.holiday = holiday
             day.save(update_fields=["holiday"])
             summary["flagged"] += 1
+            outcome = "flagged"
             note = (
                 f"{holiday.name} was added on {holiday.date:%d %b %Y}, after approval. "
                 "The balance was not changed automatically."
             )
         else:
             continue
-        LeaveApprovalLog.objects.create(
-            leave=leave, action_by=actor, action=LeaveApprovalLog.Action.HOLIDAY_ADJUSTED, remarks=note[:300]
+        audit.record(
+            "HOLIDAY_ADJUSTED", actor=actor, leave=leave, target=f"Holiday: {holiday.name}", remarks=note,
+            before={"date": day.date, "status": status_before},
+            after={"outcome": outcome, "status": leave.status, "balance_changed": False},
         )
-        logger.info("audit action=HOLIDAY_ADJUSTED leave=%s day=%s holiday=%s", leave.pk, day.date, holiday.pk)
+        notifications.holiday_adjusted(leave, holiday, outcome, actor)
     return summary
 
 
-def _recalculate(leave, day, holiday, now):
+def _recalculate(leave, day, holiday, now, actor):
     """Turn the day into a holiday row exactly as a new application would have it."""
     day.is_holiday, day.holiday = True, holiday
     day.is_counted = False
@@ -72,16 +79,18 @@ def _recalculate(leave, day, holiday, now):
         "is_holiday", "holiday", "is_counted", "workload_required", "is_lwp", "paid_deducted",
         "day_part", "fraction",
     ])
-    active_workloads().filter(leave_day=day).update(status=LeaveWorkload.Status.CANCELLED, decided_at=now)
+    close_active_cover(active_workloads().filter(leave_day=day), now, actor, "a holiday was added on that date")
     if not leave.days.filter(is_counted=True).exists():
         leave.status, leave.decided_at = Status.CANCELLED, now
         leave.total_days_counted = leave.total_days_paid = leave.total_days_lwp = Decimal("0")
         leave.save(update_fields=["status", "decided_at", "total_days_counted", "total_days_paid", "total_days_lwp", "updated_at"])
         leave.days.update(status=LeaveDay.Status.CANCELLED, blocks_overlap=False)
-        active_workloads().filter(leave_day__leave=leave).update(status=LeaveWorkload.Status.CANCELLED, decided_at=now)
+        close_active_cover(
+            active_workloads().filter(leave_day__leave=leave), now, actor, "the leave has no working day left"
+        )
         return "cancelled"
     _reallocate(leave)
-    return "moved_on" if advance_if_complete(leave) else "recalculated"
+    return "moved_on" if advance_if_complete(leave, actor) else "recalculated"
 
 
 def _reallocate(leave):

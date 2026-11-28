@@ -6,13 +6,14 @@ from django.db import IntegrityError, transaction
 
 from academics.models import AcademicYear, LeaveType, PolicyConfig
 from accounts.models import StaffProfile
+from core import audit
 from core.lookup import parse_object
 from core.permissions import require_administrator
 from core.validation import (
     CONFLICT_MESSAGE, DomainError, optional_text, parse_decimal, required_text, validate,
 )
 
-from .models import StaffLeaveBalance
+from .models import BalanceTransaction, StaffLeaveBalance
 
 logger = logging.getLogger("vsclms.setup")
 
@@ -61,13 +62,17 @@ def create_balance(*, data, actor):
             balance = StaffLeaveBalance.objects.create(
                 staff=staff, leave_type=leave_type, academic_year=year, total=cleaned["total"]
             )
+            audit.record(
+                "BALANCE_CREATED", actor=actor, target=_balance_label(balance),
+                after={"total": balance.total, "used": balance.used},
+            )
     except IntegrityError:  # a concurrent request created the same balance first
         raise DomainError({"form": CONFLICT_MESSAGE}) from None
-    logger.info(
-        "audit action=BALANCE_CREATED id=%s staff=%s type=%s year=%s total=%s by=%s",
-        balance.pk, staff.pk, leave_type.code, year.pk, balance.total, actor.pk,
-    )
     return balance
+
+
+def _balance_label(balance):
+    return f"Balance: {_name(balance.staff)}, {balance.leave_type.code}, {balance.academic_year.name}"
 
 
 def update_balance(*, balance, data, actor):
@@ -88,11 +93,18 @@ def update_balance(*, balance, data, actor):
             raise DomainError({"total": f"Total can't be below the {locked.used} days already used."})
         if cleaned["total"] == locked.total:
             raise DomainError({"total": "That is already the current total."})
-        before = locked.total
+        before, remaining_before = locked.total, locked.remaining
         locked.total = cleaned["total"]
         locked.save(update_fields=["total", "updated_at"])
-    logger.info(
-        "audit action=BALANCE_ADJUSTED id=%s before=%s after=%s remarks=%r by=%s",
-        locked.pk, before, locked.total, cleaned["remarks"], actor.pk,
-    )
+        # Decision D18: an administrator's adjustment is a ledger entry as well as an audit row.
+        BalanceTransaction.objects.create(
+            balance=locked, type=BalanceTransaction.Type.ADJUST, amount=abs(locked.total - before),
+            balance_before=remaining_before, balance_after=locked.remaining,
+            remarks=cleaned["remarks"], created_by=actor,
+        )
+        audit.record(
+            "BALANCE_ADJUSTED", actor=actor, target=_balance_label(locked), remarks=cleaned["remarks"],
+            before={"total": before, "remaining": remaining_before},
+            after={"total": locked.total, "remaining": locked.remaining},
+        )
     return locked

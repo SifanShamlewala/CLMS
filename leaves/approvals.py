@@ -20,10 +20,12 @@ from django.db.models import Q
 from django.utils import timezone
 
 from accounts.models import StaffProfile
+from core import audit
 from core.permissions import get_profile, require_role
 from core.validation import DomainError, optional_text, parse_choice, required_text, validate
 
 from .day_engine import DayPlan, allocate_leave, summarize
+from . import notifications
 from .final_approval import finalize_approval
 from .models import LeaveApplication, LeaveApprovalLog, StaffLeaveBalance
 from .workload import lock_leave, reject_leave
@@ -107,19 +109,25 @@ def _approve(leave, stage, remarks, actor):
         return
     leave.status = Status.PRINCIPAL_PENDING
     leave.save(update_fields=["status", "updated_at"])
-    _log(leave, Action.HOD_APPROVED, text, actor)
+    _log(leave, Action.HOD_APPROVED, text, actor, before={"status": Status.HOD_PENDING}, after={"status": leave.status})
+    notifications.head_approved(leave, actor, text)
+    notifications.review_needed(leave, actor=actor)
 
 
 def _reject(leave, stage, remarks, actor):
     text = required_text(remarks, "remarks", MAX_REMARKS, "Remarks")
-    reject_leave(leave, timezone.now())
-    _log(leave, Action.HOD_REJECTED if stage == HOD_STAGE else Action.PRINCIPAL_REJECTED, text, actor)
-    logger.info("audit action=LEAVE_REJECTED id=%s reason=%s_rejected", leave.pk, stage.lower())
+    before = leave.status
+    by = "the head of department" if stage == HOD_STAGE else "the Principal"
+    reject_leave(leave, timezone.now(), actor=actor, reason=f"rejected by {by}")
+    _log(
+        leave, Action.HOD_REJECTED if stage == HOD_STAGE else Action.PRINCIPAL_REJECTED, text, actor,
+        before={"status": before}, after={"status": Status.REJECTED},
+    )
+    notifications.leave_rejected(leave, actor, by, text)
 
 
-def _log(leave, action, remarks, actor):
-    LeaveApprovalLog.objects.create(leave=leave, action_by=actor, action=action, remarks=remarks)
-    logger.info("audit action=%s id=%s by=%s", action, leave.pk, actor.pk)
+def _log(leave, action, remarks, actor, before=None, after=None):
+    audit.record(action, actor=actor, leave=leave, remarks=remarks, before=before, after=after)
 
 
 # ----------------------------------------------------------------------- queues

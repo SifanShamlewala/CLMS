@@ -35,7 +35,7 @@ class CancelTests(CancelTestCase):
 
     def test_it_is_logged_with_the_reason(self):
         self.cancel(remarks="Plans changed")
-        row = LeaveApprovalLog.objects.get()
+        row = LeaveApprovalLog.objects.get(action=Action.LEAVE_CANCELLED)
         self.assertEqual((row.action, row.remarks, row.action_by), (Action.LEAVE_CANCELLED, "Plans changed", self.asha.user))
 
     def test_the_reason_is_optional_but_limited(self):
@@ -92,7 +92,7 @@ class CancelSafetyTests(CancelTestCase):
     def test_a_failure_part_way_leaves_everything_as_it_was(self):
         from unittest import mock
         self.assign(self.leave, self.ben, [MON])
-        with mock.patch("leaves.cancellation.LeaveApprovalLog.objects.create", side_effect=RuntimeError("boom")):
+        with mock.patch("leaves.cancellation.audit.record", side_effect=RuntimeError("boom")):
             with self.assertRaises(RuntimeError):
                 self.cancel()
         self.assertEqual(self.refreshed(self.leave).status, Status.WORKLOAD_PENDING)
@@ -133,7 +133,7 @@ class WhenCancellingIsRefused(CancelTestCase):
     def test_twice(self):
         self.cancel()
         self.refused(self.refreshed(self.leave))
-        self.assertEqual(LeaveApprovalLog.objects.count(), 1)
+        self.assertEqual(LeaveApprovalLog.objects.filter(action=Action.LEAVE_CANCELLED).count(), 1)
 
 
 class WhoMayCancelTests(CancelTestCase):

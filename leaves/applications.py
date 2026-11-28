@@ -14,12 +14,14 @@ from django.db import IntegrityError, transaction
 
 from academics.models import AcademicYear, Holiday, LeaveType, PolicyConfig
 from accounts.models import StaffProfile
+from core import audit
 from core.lookup import parse_object
 from core.permissions import get_profile, require_role
 from core.validation import DomainError, parse_date, required_text, validate
 
 from .day_engine import FRACTIONS, FULL, MAX_DATES, DayPlan, allocate_leave, plan_days, summarize
 from .models import LeaveApplication, LeaveDay, StaffLeaveBalance
+from . import notifications
 from .final_approval import finalize_approval
 from .workflow import initial_status
 from .workload import cover_clash_dates
@@ -318,18 +320,26 @@ def submit_application(*, user, data):
                 )
                 for row in preview.rows
             ])
+            audit.record(
+                "LEAVE_CREATED", actor=user, leave=application,
+                after={
+                    "status": application.status, "leave_type": preview.leave_type.code,
+                    "start_date": preview.start, "end_date": preview.end,
+                    "requires_workload": preview.requires_workload, "counted": summary["counted"],
+                    "paid": summary["paid"], "lwp": summary["lwp"],
+                },
+            )
+            audit.record(
+                "LEAVE_DAY_CREATED", actor=user, leave=application, after={"days": len(preview.rows)}
+            )
             if profile.role == Role.PRINCIPAL:
                 # Decision D12: runs the same final approval as any other leave, so the
                 # balance is deducted and the approval is logged, or none of it is saved.
                 finalize_approval(application, actor=user, auto=True)
+            # Tell whoever must act next (the head, or the Principal), if anyone must.
+            notifications.review_needed(application, actor=user)
     except IntegrityError:  # someone else's request got the same dates first
         raise DomainError({
             "form": "Another application for these dates was just saved. Check My leaves, then try again."
         }) from None
-    logger.info(
-        "audit action=LEAVE_CREATED id=%s applicant=%s type=%s status=%s counted=%s paid=%s lwp=%s",
-        application.pk, profile.pk, preview.leave_type.code, application.status,
-        summary["counted"], summary["paid"], summary["lwp"],
-    )
-    logger.info("audit action=LEAVE_DAY_CREATED leave=%s days=%s", application.pk, len(preview.rows))
     return application

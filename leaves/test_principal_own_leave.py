@@ -48,7 +48,7 @@ class PrincipalOwnLeaveTests(ApprovalTestCase):
 
     def test_the_log_names_the_principal_as_the_actor(self):
         leave = self.submit()
-        row = LeaveApprovalLog.objects.get(leave=leave)
+        row = LeaveApprovalLog.objects.get(leave=leave, action=Action.PRINCIPAL_AUTO_APPROVED)
         self.assertEqual((row.action, row.action_by), (Action.PRINCIPAL_AUTO_APPROVED, self.principal.user))
 
     def test_overlap_is_still_refused(self):

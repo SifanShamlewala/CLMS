@@ -17,11 +17,13 @@ from django.utils import timezone
 
 from academics.models import PolicyConfig
 from accounts.models import StaffProfile
+from core import audit
 from core.permissions import require_role
 from core.validation import DomainError, required_text, validate
 
 from .models import BalanceTransaction, LeaveApplication, LeaveApprovalLog, LeaveDay, LeaveWorkload, StaffLeaveBalance
-from .workload import active_workloads, lock_leave
+from . import notifications
+from .workload import active_workloads, close_active_cover, lock_leave
 
 logger = logging.getLogger("vsclms.leave")
 
@@ -80,15 +82,21 @@ def reverse_days(*, application, data, actor):
             balance.save(update_fields=["used", "updated_at"])
             BalanceTransaction.objects.bulk_create(ledger)
         # Cover for those dates is no longer needed; keep the requests as history.
-        active_workloads().filter(leave_day__in=days).update(status=LeaveWorkload.Status.CANCELLED, decided_at=now)
-        LeaveApprovalLog.objects.create(
-            leave=leave, action_by=actor, action=LeaveApprovalLog.Action.LEAVE_PARTIALLY_REVERSED,
-            remarks=cleaned["remarks"],
+        close_active_cover(
+            active_workloads().filter(leave_day__in=days), now, actor, "the day was reversed"
         )
-    dates = ",".join(d.date.isoformat() for d in days)
-    logger.info("audit action=LEAVE_PARTIALLY_REVERSED id=%s days=%s restored=%s by=%s", leave.pk, dates, restored, actor.pk)
-    if ledger:
-        logger.info("audit action=BALANCE_RESTORED leave=%s balance=%s restored=%s", leave.pk, balance.pk, restored)
+        audit.record(
+            "LEAVE_PARTIALLY_REVERSED", actor=actor, leave=leave, remarks=cleaned["remarks"],
+            before={"days": [d.date for d in days], "status": LeaveDay.Status.APPROVED},
+            after={"status": LeaveDay.Status.REVERSED, "restored": restored},
+        )
+        if ledger:
+            audit.record(
+                "BALANCE_RESTORED", actor=actor, leave=leave, target=f"Balance #{balance.pk}",
+                before={"remaining": ledger[0].balance_before},
+                after={"remaining": ledger[-1].balance_after, "restored": restored},
+            )
+        notifications.days_reversed(leave, actor, [d.date for d in days], cleaned["remarks"])
     return {"days": [d.date for d in days], "restored": restored}
 
 

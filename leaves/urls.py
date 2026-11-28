@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import application_views, approval_views, views, workload_views
+from . import application_views, approval_views, audit_views, notification_views, views, workload_views
 
 urlpatterns = [
     # Setup: balances
@@ -22,4 +22,9 @@ urlpatterns = [
     path("hod/", approval_views.hod_queue, name="hod_queue"),
     path("principal/", approval_views.principal_queue, name="principal_queue"),
     path("leaves/<int:pk>/decide/", approval_views.leave_decide, name="leave_decide"),
+    # Notifications and the audit trail
+    path("notifications/", notification_views.notification_list, name="notification_list"),
+    path("notifications/read-all/", notification_views.notification_read_all, name="notification_read_all"),
+    path("notifications/<int:pk>/open/", notification_views.notification_open, name="notification_open"),
+    path("audit/", audit_views.audit_list, name="audit_list"),
 ]

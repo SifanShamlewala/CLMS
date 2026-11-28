@@ -197,7 +197,7 @@ def _cover_context(application, days, is_owner, values):
         "can_arrange": can_arrange,
         "assignee_options": [
             (p.pk, f"{workload.person_name(p)} ({p.department.name})")
-            for p in workload.eligible_assignees(application.applicant, target_dates)
+            for p in workload.eligible_assignees(application.applicant)
         ] if can_arrange else [],
     }
 

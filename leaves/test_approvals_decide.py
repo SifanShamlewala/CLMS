@@ -27,7 +27,7 @@ class HodApproveTests(ApprovalTestCase):
 
     def test_the_decision_is_written_to_the_log_with_the_remarks(self):
         self.decide(self.leave, self.hod, "approve", "Fine by me")
-        row = LeaveApprovalLog.objects.get()
+        row = LeaveApprovalLog.objects.get(action=Action.HOD_APPROVED)
         self.assertEqual((row.leave, row.action, row.remarks, row.action_by),
                          (self.leave, Action.HOD_APPROVED, "Fine by me", self.hod.user))
 
@@ -74,7 +74,7 @@ class RejectTests(ApprovalTestCase):
 
     def test_the_reason_is_logged(self):
         self.decide(self.leave, self.hod, "reject", "Exams that week")
-        row = LeaveApprovalLog.objects.get()
+        row = LeaveApprovalLog.objects.get(action=Action.HOD_REJECTED)
         self.assertEqual((row.action, row.remarks, row.action_by), (Action.HOD_REJECTED, "Exams that week", self.hod.user))
 
     def test_a_reason_is_required(self):
@@ -85,7 +85,7 @@ class RejectTests(ApprovalTestCase):
         with self.assertRaises(DomainError):
             self.decide(self.leave, self.hod, "reject", "x" * 301)
         self.assertEqual(self.refreshed(self.leave).status, Status.HOD_PENDING)
-        self.assertEqual(LeaveApprovalLog.objects.count(), 0)
+        self.assertEqual(self.logs(self.leave), [])
 
     def test_the_dates_are_free_again(self):
         self.decide(self.leave, self.hod, "reject", "No")
@@ -212,7 +212,7 @@ class StateGuardTests(ApprovalTestCase):
             with self.assertRaises(DomainError) as caught:
                 self.decide(self.leave, self.hod, "approve")
             self.assertIn("no longer waiting", caught.exception.errors["form"])
-        self.assertEqual(LeaveApprovalLog.objects.count(), 0)
+        self.assertEqual(self.logs(self.leave), [])
 
     def test_a_removed_application_cannot_be_decided(self):
         LeaveApplication.objects.filter(pk=self.leave.pk).update(is_deleted=True)

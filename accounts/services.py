@@ -12,6 +12,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.validators import validate_email
 from django.db import IntegrityError, transaction
 
+from core import audit
 from core.lookup import parse_object
 from core.permissions import require_administrator
 from core.validation import (
@@ -340,13 +341,26 @@ def create_staff(*, data, actor):
                 phone=cleaned["phone"], joined_on=cleaned["joined_on"],
             )
             _sync_department_head(profile)
+            audit.record(
+                "STAFF_CREATED", actor=actor, target=_staff_label(profile), after=_staff_snapshot(profile),
+            )
     except IntegrityError:  # a concurrent request took the username, employee ID or Principal seat
         raise DomainError({"form": CONFLICT_MESSAGE}) from None
-    logger.info(
-        "audit action=STAFF_CREATED id=%s employee_id=%s role=%s by=%s",
-        profile.pk, profile.employee_id, profile.role, actor.pk,
-    )
     return profile
+
+
+def _staff_label(profile):
+    return f"Staff: {profile.user.get_full_name() or profile.user.get_username()} ({profile.employee_id})"
+
+
+def _staff_snapshot(profile):
+    """What the audit trail keeps about a staff member. Never the password."""
+    return {
+        "username": profile.user.get_username(), "employee_id": profile.employee_id,
+        "department": profile.department.name,
+        "designation": profile.designation.title if profile.designation_id else "",
+        "role": profile.role, "is_active": profile.is_active,
+    }
 
 
 def update_staff(*, profile, data, actor):
@@ -360,6 +374,7 @@ def update_staff(*, profile, data, actor):
             department = Department.objects.select_for_update().get(pk=cleaned["department"].pk)
             _check_role_rules(cleaned["role"], department, profile, check_head=profile.is_active)
             previous_role = profile.role
+            before = _staff_snapshot(profile)
 
             user = profile.user
             user.first_name = cleaned["first_name"]
@@ -377,14 +392,15 @@ def update_staff(*, profile, data, actor):
                 "employee_id", "department", "designation", "role", "phone", "joined_on",
             ])
             notes = _sync_department_head(profile)
+            after = _staff_snapshot(profile)
+            if previous_role != profile.role:
+                audit.record(
+                    "STAFF_ROLE_CHANGED", actor=actor, target=_staff_label(profile),
+                    before={"role": previous_role}, after={"role": profile.role},
+                )
+            audit.record("STAFF_UPDATED", actor=actor, target=_staff_label(profile), before=before, after=after)
     except IntegrityError:
         raise DomainError({"form": CONFLICT_MESSAGE}) from None
-    if previous_role != profile.role:
-        logger.info(
-            "audit action=STAFF_ROLE_CHANGED id=%s from=%s to=%s by=%s",
-            profile.pk, previous_role, profile.role, actor.pk,
-        )
-    logger.info("audit action=STAFF_UPDATED id=%s by=%s", profile.pk, actor.pk)
     return profile, notes
 
 
@@ -399,13 +415,17 @@ def set_staff_active(*, profile, active, actor):
         if active and profile.role == Role.HOD:
             department = Department.objects.select_for_update().get(pk=profile.department_id)
             _check_role_rules(Role.HOD, department, profile)
+        was_active = profile.is_active
         profile.is_active = active
         profile.save(update_fields=["is_active"])
         user = profile.user
         user.is_active = active
         user.save(update_fields=["is_active"])
         notes = _sync_department_head(profile)
-    logger.info("audit action=STAFF_ACTIVE active=%s id=%s by=%s", active, profile.pk, actor.pk)
+        audit.record(
+            "STAFF_ACTIVE_CHANGED", actor=actor, target=_staff_label(profile),
+            before={"is_active": was_active}, after={"is_active": active},
+        )
     return profile, notes
 
 
@@ -414,7 +434,9 @@ def reset_staff_password(*, profile, data, actor):
     require_administrator(actor)
     password = _clean_password(data, profile.user)
     user = profile.user
-    user.set_password(password)
-    user.save(update_fields=["password"])
-    logger.info("audit action=STAFF_PASSWORD_RESET id=%s by=%s", profile.pk, actor.pk)
+    with transaction.atomic():
+        user.set_password(password)
+        user.save(update_fields=["password"])
+        # The new password is never written to the trail, not even in part.
+        audit.record("STAFF_PASSWORD_RESET", actor=actor, target=_staff_label(profile))
     return profile

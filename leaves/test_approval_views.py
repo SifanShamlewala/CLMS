@@ -264,13 +264,15 @@ class DetailPageTests(ViewTestCase):
         for person in (self.asha, self.hod, self.principal):
             self.sign_in(person)
             page = self.client.get(self.detail)
-            self.assertContains(page, "Review history")
+            self.assertContains(page, "History")
             self.assertContains(page, "Head of department rejected")
             self.assertContains(page, "Exams that week")
 
-    def test_no_history_section_before_any_decision(self):
+    def test_before_any_decision_the_history_only_shows_the_creation(self):
         self.sign_in(self.asha)
-        self.assertNotContains(self.client.get(self.detail), "Review history")
+        page = self.client.get(self.detail)
+        self.assertContains(page, "Leave Created")
+        self.assertNotContains(page, "Head of department")
 
     def test_a_colleague_covering_does_not_see_the_review_history(self):
         leave = self.apply(self.ben, start_date="2026-11-16", end_date="2026-11-16")
@@ -281,7 +283,7 @@ class DetailPageTests(ViewTestCase):
         self.sign_in(self.chitra)
         page = self.client.get(reverse("leave_detail", args=[leave.pk]))
         self.assertEqual(page.status_code, 200)
-        self.assertNotContains(page, "Review history")
+        self.assertNotContains(page, "Leave Created")
         self.assertNotContains(page, "Private remark")
 
     def test_a_head_acting_for_nothing_else_sees_no_form_on_their_own_leave(self):

@@ -15,12 +15,12 @@ Needs: application, decision_stage, can_approve_now, effect, approval_logs, sees
 {% endif %}
 
 {% if sees_review and approval_logs %}
-<h2 class="h5 mt-4">Review history</h2>
+<h2 class="h5 mt-4">History</h2>
 <ul class="list-group mb-4" style="max-width: 760px">
   {% for log in approval_logs %}
   <li class="list-group-item">
     <strong>{{ log.get_action_display }}</strong>
-    <span class="text-muted small">by {{ log.action_by.get_full_name|default:log.action_by.get_username }}, {{ log.created_at|date:"d M Y, H:i" }}</span>
+    <span class="text-muted small">by {% if log.action_by %}{{ log.action_by.get_full_name|default:log.action_by.get_username }}{% else %}the system{% endif %}, {{ log.created_at|date:"d M Y, H:i" }}</span>
     {% if log.remarks %}<div>“{{ log.remarks }}”</div>{% endif %}
   </li>
   {% endfor %}

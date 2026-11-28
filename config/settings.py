@@ -167,3 +167,9 @@ LOGGING = {
         },
     },
 }
+
+
+# Notifications (decision D15): the sender shown on emails, and the address used to build the links
+# inside them. Emails go out through the MAILERS setting above (the console while developing).
+DEFAULT_FROM_EMAIL = os.environ.get("DJANGO_DEFAULT_FROM_EMAIL", "VSCLMS <no-reply@localhost>")
+SITE_URL = os.environ.get("VSCLMS_SITE_URL", "http://127.0.0.1:8000")

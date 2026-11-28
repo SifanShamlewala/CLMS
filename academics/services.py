@@ -5,6 +5,7 @@ import re
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from core import audit
 from core.lookup import parse_object
 from core.permissions import require_administrator
 from core.validation import (
@@ -128,10 +129,17 @@ def create_academic_year(*, data, actor):
             ensure_unique(AcademicYear, {"name": cleaned["name"]}, {"name": DUPLICATE_YEAR})
             _ensure_no_overlap(cleaned)
             year = AcademicYear.objects.create(is_active=False, **cleaned)
+            audit.record(
+                "ACADEMIC_YEAR_CREATED", actor=actor, target=f"Academic year: {year.name}",
+                after=_year_snapshot(year),
+            )
     except IntegrityError:
         raise DomainError({"name": DUPLICATE_YEAR}) from None
-    logger.info("audit action=ACADEMIC_YEAR_CREATED id=%s name=%r by=%s", year.pk, year.name, actor.pk)
     return year
+
+
+def _year_snapshot(year):
+    return {"name": year.name, "start_date": year.start_date, "end_date": year.end_date, "is_active": year.is_active}
 
 
 def update_academic_year(*, year, data, actor):
@@ -157,12 +165,16 @@ def update_academic_year(*, year, data, actor):
                     )
                 })
             # Later phases also block date changes once leave applications exist.
+            before = _year_snapshot(year)
             for field, value in cleaned.items():
                 setattr(year, field, value)
             year.save(update_fields=list(cleaned))
+            audit.record(
+                "ACADEMIC_YEAR_UPDATED", actor=actor, target=f"Academic year: {year.name}",
+                before=before, after=_year_snapshot(year),
+            )
     except IntegrityError:
         raise DomainError({"name": DUPLICATE_YEAR}) from None
-    logger.info("audit action=ACADEMIC_YEAR_UPDATED id=%s by=%s", year.pk, actor.pk)
     return year
 
 
@@ -178,12 +190,16 @@ def activate_academic_year(*, year, actor):
             year = AcademicYear.objects.select_for_update().get(pk=year.pk)
             if year.is_active:
                 return year
+            previous = list(AcademicYear.objects.filter(is_active=True).values_list("name", flat=True))
             AcademicYear.objects.filter(is_active=True).update(is_active=False)
             year.is_active = True
             year.save(update_fields=["is_active"])
+            audit.record(
+                "ACADEMIC_YEAR_ACTIVATED", actor=actor, target=f"Academic year: {year.name}",
+                before={"active_years": previous}, after={"active_years": [year.name]},
+            )
     except IntegrityError:  # two administrators activated different years at once
         raise DomainError({"form": CONFLICT_MESSAGE}) from None
-    logger.info("audit action=ACADEMIC_YEAR_ACTIVATED id=%s name=%r by=%s", year.pk, year.name, actor.pk)
     return year
 
 
@@ -226,12 +242,12 @@ def create_holiday(*, data, actor):
                 holiday = Holiday.objects.create(academic_year=year, created_by=actor, **cleaned)
         except IntegrityError:
             raise DomainError({"date": _duplicate_holiday_message(year)}) from None
+        audit.record(
+            "HOLIDAY_ADDED", actor=actor, target=f"Holiday: {holiday.name}",
+            after={"name": holiday.name, "date": holiday.date, "academic_year": year.name},
+        )
         # Decision G7: adding the holiday and adjusting existing leave stand or fall together.
         holiday.adjustment = _adjust_leave(holiday, actor)
-    logger.info(
-        "audit action=HOLIDAY_ADDED id=%s date=%s year=%s by=%s",
-        holiday.pk, holiday.date, year.pk, actor.pk,
-    )
     return holiday
 
 
@@ -259,6 +275,7 @@ def update_holiday(*, holiday, data, actor):
     year = holiday.academic_year
     cleaned = _clean_holiday(data, year)
     moved = cleaned["date"] != holiday.date
+    before = {"name": holiday.name, "date": holiday.date}
     with transaction.atomic():
         try:
             with transaction.atomic():
@@ -268,10 +285,13 @@ def update_holiday(*, holiday, data, actor):
                 holiday.save(update_fields=["name", "date"])
         except IntegrityError:
             raise DomainError({"date": _duplicate_holiday_message(year)}) from None
+        audit.record(
+            "HOLIDAY_UPDATED", actor=actor, target=f"Holiday: {holiday.name}",
+            before=before, after={"name": holiday.name, "date": holiday.date},
+        )
         # Moving a holiday onto a new date is treated like adding it there. Leave days that were
         # adjusted for the old date are left as they are (see leaves/holiday_adjustment.py).
         holiday.adjustment = _adjust_leave(holiday, actor) if moved else {"recalculated": 0, "flagged": 0, "cancelled": 0}
-    logger.info("audit action=HOLIDAY_UPDATED id=%s by=%s", holiday.pk, actor.pk)
     return holiday
 
 
@@ -280,11 +300,16 @@ def delete_holiday(*, holiday, actor):
     require_administrator(actor)
     if holiday.is_deleted:
         return holiday
-    holiday.is_deleted = True
-    holiday.deleted_at = timezone.now()
-    holiday.deleted_by = actor
-    holiday.save(update_fields=["is_deleted", "deleted_at", "deleted_by"])
-    logger.info("audit action=HOLIDAY_DELETED id=%s by=%s", holiday.pk, actor.pk)
+    with transaction.atomic():
+        holiday.is_deleted = True
+        holiday.deleted_at = timezone.now()
+        holiday.deleted_by = actor
+        holiday.save(update_fields=["is_deleted", "deleted_at", "deleted_by"])
+        audit.record(
+            "HOLIDAY_DELETED", actor=actor, target=f"Holiday: {holiday.name}",
+            before={"name": holiday.name, "date": holiday.date, "is_deleted": False},
+            after={"is_deleted": True},
+        )
     return holiday
 
 
@@ -337,6 +362,10 @@ def update_policy(*, data, actor):
         for field, value in cleaned.items():
             setattr(policy, field, value)
         policy.save()
-    changed = {f: (before[f], cleaned[f]) for f in cleaned if before[f] != cleaned[f]}
-    logger.info("audit action=POLICY_UPDATED changed=%s by=%s", changed or "nothing", actor.pk)
+        changed = [f for f in cleaned if before[f] != cleaned[f]]
+        if changed:
+            audit.record(
+                "POLICY_UPDATED", actor=actor, target="Policy settings",
+                before={f: before[f] for f in changed}, after={f: cleaned[f] for f in changed},
+            )
     return policy
