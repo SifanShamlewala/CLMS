@@ -245,7 +245,7 @@ def _cover_context(application, days, is_owner, values, user=None):
             picked = set(values.getlist("workloads")) if hasattr(values, "getlist") else set()
             handover = {
                 "rows": [{"row": row, "checked": str(row.pk) in picked} for row in movable],
-                "assignee_options": transfer.assignee_options(application),
+                "assignee_options": transfer.assignee_options(application, target_dates),
             }
     return {
         "handover": handover,
@@ -258,7 +258,7 @@ def _cover_context(application, days, is_owner, values, user=None):
         "can_arrange": can_arrange,
         "assignee_options": [
             (p.pk, f"{workload.person_name(p)} ({p.department.name})")
-            for p in workload.eligible_assignees(application.applicant)
+            for p in workload.eligible_assignees(application.applicant, target_dates)
         ] if can_arrange else [],
     }
 

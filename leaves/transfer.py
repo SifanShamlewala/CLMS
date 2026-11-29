@@ -177,7 +177,7 @@ def _check_rows(rows, assignee, leave):
         })
 
 
-def assignee_options(leave):
+def assignee_options(leave, target_dates):
     return [
-        (p.pk, f"{person_name(p)} ({p.department.name})") for p in eligible_assignees(leave.applicant)
+        (p.pk, f"{person_name(p)} ({p.department.name})") for p in eligible_assignees(leave.applicant, target_dates)
     ]
