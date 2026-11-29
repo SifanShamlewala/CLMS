@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Dashboard | VSCLMS{% endblock %}
 {% block content %}
+<div class="vs-greeting">
 <h1 class="h4">Welcome, {{ user.get_username }}</h1>
 {% if profile %}
   <p class="text-muted">{{ profile.get_role_display }} in {{ profile.department.name }}</p>
@@ -9,42 +10,43 @@
 {% else %}
   <div class="alert alert-warning" role="alert">Your account has no staff profile yet. Ask the administrator to set one up.</div>
 {% endif %}
+</div>
 
 {% if profile %}
 <div class="row g-3 mb-2">
   {% if decisions_url %}
   <div class="col-lg-6">
-    <div class="card h-100"><div class="card-body">
-      <h2 class="h6">Waiting for your decision <span class="badge text-bg-warning">{{ decisions_total }}</span></h2>
+    <div class="card h-100 vs-panel"><div class="card-body">
+      <h2 class="vs-panel-title">Waiting for your decision <span class="badge text-bg-warning">{{ decisions_total }}</span></h2>
       {% for l in decisions %}
-      <div class="small mb-1"><a href="{% url 'leave_detail' l.pk %}">#{{ l.pk }}</a> {{ l.applicant.user.get_full_name|default:l.applicant.user.get_username }}, {{ l.leave_type.name }}, {{ l.start_date|date:"d M" }} to {{ l.end_date|date:"d M" }}</div>
+      <div class="small vs-row"><a href="{% url 'leave_detail' l.pk %}">#{{ l.pk }}</a> {{ l.applicant.user.get_full_name|default:l.applicant.user.get_username }}, {{ l.leave_type.name }}, {{ l.start_date|date:"d M" }} to {{ l.end_date|date:"d M" }}</div>
       {% empty %}<p class="text-muted small mb-0">Nothing is waiting for you.</p>{% endfor %}
       <a class="small" href="{% url decisions_url %}">Open the queue</a>
     </div></div>
   </div>
   {% endif %}
   <div class="col-lg-6">
-    <div class="card h-100"><div class="card-body">
-      <h2 class="h6">My leave balance{% if balance_year %} <span class="text-muted small">({{ balance_year.name }})</span>{% endif %}</h2>
+    <div class="card h-100 vs-panel"><div class="card-body">
+      <h2 class="vs-panel-title">My leave balance{% if balance_year %} <span class="text-muted small">({{ balance_year.name }})</span>{% endif %}</h2>
       {% for b in balances %}
-      <div class="d-flex justify-content-between small"><span>{{ b.leave_type.name }}</span><span>{{ b.remaining|floatformat:"-1" }} of {{ b.total|floatformat:"-1" }} days left</span></div>
+      <div class="vs-balance small"><span>{{ b.leave_type.name }}</span><span>{{ b.remaining|floatformat:"-1" }} of {{ b.total|floatformat:"-1" }} days left</span></div>
       {% empty %}<p class="text-muted small mb-0">No balance has been set up for you in the active year.</p>{% endfor %}
     </div></div>
   </div>
   <div class="col-lg-6">
-    <div class="card h-100"><div class="card-body">
-      <h2 class="h6">Upcoming leave</h2>
+    <div class="card h-100 vs-panel"><div class="card-body">
+      <h2 class="vs-panel-title">Upcoming leave</h2>
       {% for l in upcoming %}
-      <div class="small mb-1"><a href="{% url 'leave_detail' l.pk %}">#{{ l.pk }}</a> {{ l.leave_type.name }}, {{ l.start_date|date:"d M" }} to {{ l.end_date|date:"d M Y" }}
+      <div class="small vs-row"><a href="{% url 'leave_detail' l.pk %}">#{{ l.pk }}</a> {{ l.leave_type.name }}, {{ l.start_date|date:"d M" }} to {{ l.end_date|date:"d M Y" }}
         {% include "partials/leave_status.html" with status=l.status label=l.get_status_display %}</div>
       {% empty %}<p class="text-muted small mb-0">No upcoming leave.</p>{% endfor %}
     </div></div>
   </div>
   <div class="col-lg-6">
-    <div class="card h-100"><div class="card-body">
-      <h2 class="h6">Cover asked of me <span class="badge text-bg-secondary">{{ cover_total }}</span></h2>
+    <div class="card h-100 vs-panel"><div class="card-body">
+      <h2 class="vs-panel-title">Cover asked of me <span class="badge text-bg-secondary">{{ cover_total }}</span></h2>
       {% for w in cover %}
-      <div class="small mb-1">{{ w.date|date:"D d M" }} for {{ w.leave_day.leave.applicant.user.get_full_name|default:w.leave_day.leave.applicant.user.get_username }}</div>
+      <div class="small vs-row">{{ w.date|date:"D d M" }} for {{ w.leave_day.leave.applicant.user.get_full_name|default:w.leave_day.leave.applicant.user.get_username }}</div>
       {% empty %}<p class="text-muted small mb-0">Nobody is waiting for your answer.</p>{% endfor %}
       <a class="small" href="{% url 'workload_inbox' %}">Open the workload inbox</a>
     </div></div>
@@ -52,17 +54,17 @@
 </div>
 {% endif %}
 
-<div class="card mb-3"><div class="card-body">
-  <h2 class="h6">Recent alerts {% if unread %}<span class="badge text-bg-danger">{{ unread }} unread</span>{% endif %}</h2>
+<div class="card mb-3 vs-panel"><div class="card-body">
+  <h2 class="vs-panel-title">Recent alerts {% if unread %}<span class="badge text-bg-danger">{{ unread }} unread</span>{% endif %}</h2>
   {% for n in alerts %}
-  <div class="small mb-1 {% if not n.is_read %}fw-bold{% endif %}">{{ n.title }}: {{ n.message }} <span class="text-muted">{{ n.created_at|date:"d M, H:i" }}</span></div>
+  <div class="small vs-row {% if not n.is_read %}fw-bold{% endif %}">{{ n.title }}: {{ n.message }} <span class="text-muted">{{ n.created_at|date:"d M, H:i" }}</span></div>
   {% empty %}<p class="text-muted small mb-0">No alerts yet.</p>{% endfor %}
   <a class="small" href="{% url 'notification_list' %}">All notifications</a>
 </div></div>
 
 {% if profile %}
-<h2 class="h6 mt-4">Leave</h2>
-<div class="list-group mb-3" style="max-width: 420px">
+<h2 class="vs-section-title">Leave</h2>
+<div class="list-group mb-3 vs-quick">
   <a class="list-group-item list-group-item-action" href="{% url 'leave_apply' %}">Apply for leave</a>
   <a class="list-group-item list-group-item-action" href="{% url 'leave_mine' %}">My leaves</a>
   <a class="list-group-item list-group-item-action" href="{% url 'workload_inbox' %}">Workload inbox</a>
@@ -73,8 +75,8 @@
 {% endif %}
 
 {% if is_administrator %}
-<h2 class="h6 mt-4">Setup</h2>
-<div class="list-group" style="max-width: 420px">
+<h2 class="vs-section-title">Setup</h2>
+<div class="list-group vs-quick">
   <a class="list-group-item list-group-item-action" href="{% url 'staff_list' %}">Staff</a>
   <a class="list-group-item list-group-item-action" href="{% url 'department_list' %}">Departments</a>
   <a class="list-group-item list-group-item-action" href="{% url 'designation_list' %}">Designations</a>
