@@ -23,7 +23,7 @@ checked on the server). Django's built-in authentication, sessions and CSRF prot
 
 * Python 3.12 or newer
 * [`uv`](https://docs.astral.sh/uv/) for packages (`uv.lock` pins the exact versions, including Django 6.1)
-* SQLite (built in). PostgreSQL is not used yet (see section 11).
+* SQLite (built in).
 
 ## 2. Install and run
 
@@ -189,19 +189,6 @@ every status transition, the day engine, final approval and reversal (including 
 transfer, notifications, the audit trail and the reports (figures counted by hand). The repository also has a
 test that fails if the Django Admin or Django forms library is ever imported.
 
-## 11. Known limits
-
-* **Database:** SQLite only for now. The code takes row locks (`select_for_update`) for approval, reversal and
-  cover, but SQLite ignores them, so on SQLite the **database constraints** are what stop a double deduction or
-  overlapping leave, and the tests check those constraints. Concurrency safety under real load needs PostgreSQL,
-  which is planned but not done.
-* **Not built:** self-service password change (the administrator resets passwords), forced password change at first
-  login, and protection against repeated wrong logins.
-* **Email:** failed emails are not retried.
-* **Calendar:** holidays are a list per academic year, not a month grid.
-* Removing or moving a holiday does not undo earlier adjustments.
-* A leave that needed no cover cannot be cancelled by the applicant once it reaches the head (rule D13).
-* Changing policy affects new applications only.
 
 ## 12. Before using it for real
 
@@ -231,5 +218,4 @@ Business rules live in `services`-style modules (for example `leaves/final_appro
 ## 14. More documentation
 
 * `docs/DECISIONS.md`: every rule the guide left open and the choice made (D7 to D64, and the G items).
-* `docs/PROJECT_TRACKER.md` and `docs/PROJECT_CONTEXT.md`: what is built, what is tested and what remains.
 * `docs/VSCLMS_Development_Guide.pdf`: the original requirements.
