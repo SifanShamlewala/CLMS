@@ -135,13 +135,13 @@ def _day_parts(data, start, end):
     return parts
 
 
-def _ensure_no_overlap(profile, start, end):
+def _ensure_no_overlap(profile, start, end, exclude_leave=None):
     """Rejected, cancelled and removed applications do not block (their days have
     ``blocks_overlap`` switched off). Sundays and holidays inside a live leave do."""
-    clashes = list(
-        LeaveDay.objects.filter(staff=profile, blocks_overlap=True, date__range=(start, end))
-        .select_related("leave").order_by("date")
-    )
+    found = LeaveDay.objects.filter(staff=profile, blocks_overlap=True, date__range=(start, end))
+    if exclude_leave is not None:  # editing: the leave's own days are not a clash
+        found = found.exclude(leave=exclude_leave)
+    clashes = list(found.select_related("leave").order_by("date"))
     if not clashes:
         return
     shown = ", ".join(_fmt(c.date) for c in clashes[:MAX_CLASH_DATES_SHOWN])
@@ -169,7 +169,7 @@ def _row_kind(plan, holiday):
     return "Working day"
 
 
-def _prepare(profile, data):
+def _prepare(profile, data, exclude_leave=None):
     policy = PolicyConfig.get()
     blocker = application_blocker(profile)
     if blocker:
@@ -194,7 +194,7 @@ def _prepare(profile, data):
     if (end - start).days + 1 > MAX_DATES:
         raise DomainError({"end_date": f"A request can cover at most {MAX_DATES} dates."})
 
-    _ensure_no_overlap(profile, start, end)
+    _ensure_no_overlap(profile, start, end, exclude_leave)
     parts = _day_parts(data, start, end)
 
     holidays = {
@@ -219,7 +219,7 @@ def _prepare(profile, data):
         result = RESULT_NOT_COUNTED if not plan.is_counted else (RESULT_LWP if plan.is_lwp else RESULT_PAID)
         rows.append(PreviewRow(plan, _row_kind(plan, holidays.get(plan.date)), result, holidays.get(plan.date)))
 
-    warnings = _warnings(profile, leave_type, year, balance, available, summary)
+    warnings = _warnings(profile, leave_type, year, balance, available, summary, exclude_leave)
     warnings.extend(_cover_warnings(profile, start, end))
     if profile.role == Role.PRINCIPAL:
         warnings.append(
@@ -242,7 +242,7 @@ def _outside_year(year):
     )
 
 
-def _warnings(profile, leave_type, year, balance, available, summary):
+def _warnings(profile, leave_type, year, balance, available, summary, exclude_leave=None):
     warnings = []
     code = leave_type.code
     if balance is None:
@@ -254,10 +254,13 @@ def _warnings(profile, leave_type, year, balance, available, summary):
             f"{days_text(summary['lwp'])} of these days will be leave without pay, because your {code} balance "
             f"({days_text(available)} days left) doesn't cover them. This does not stop you applying."
         )
-    waiting = LeaveApplication.objects.filter(
+    others = LeaveApplication.objects.filter(
         applicant=profile, leave_type=leave_type, academic_year=year, is_deleted=False,
         status__in=PENDING_STATUSES,
-    ).count()
+    )
+    if exclude_leave is not None:
+        others = others.exclude(pk=exclude_leave.pk)
+    waiting = others.count()
     if waiting:
         warnings.append(
             f"You have {waiting} other {code} application{'s' if waiting != 1 else ''} waiting for a decision. "

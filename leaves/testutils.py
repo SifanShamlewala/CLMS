@@ -178,3 +178,77 @@ class NotifyTestCase(ApprovalTestCase):
     def everyone_alerted(self):
         from leaves.models import Notification
         return sorted(set(Notification.objects.values_list("recipient__username", flat=True)))
+
+
+class EditTestCase(WorkloadTestCase):
+    """Asha has just applied for Monday to Friday with cover needed, so it waits at the workload stage."""
+
+    def setUp(self):
+        super().setUp()
+        self.leave = self.apply(self.asha)
+
+    def data(self, **changes):
+        return self.payload(**changes)
+
+    def edit(self, leave=None, person=None, **changes):
+        from leaves import editing
+        leave = leave or self.leave
+        return editing.edit_application(
+            application=leave, data=self.data(**changes), actor=(person or leave.applicant).user
+        )
+
+    def delete(self, leave=None, person=None, remarks=""):
+        from leaves import editing
+        leave = leave or self.leave
+        return editing.delete_application(application=leave, remarks=remarks, actor=(person or leave.applicant).user)
+
+    def live(self, leave=None):
+        """The dates of the leave's live days, oldest first."""
+        from leaves.models import LeaveApplication
+        fresh = LeaveApplication.objects.get(pk=(leave or self.leave).pk)  # an edit may have moved the dates
+        return [d.date for d in fresh.live_days().order_by("date")]
+
+    def all_days(self, leave=None):
+        return {d.date: d for d in (leave or self.leave).days.all()}
+
+
+class TransferTestCase(ReversalTestCase):
+    """Chitra's leave for Monday 16 to Friday 20 November is approved and Ben covers every date.
+
+    'Today' is Tuesday 10 November, so every covered date is in the future.
+    """
+
+    FIRST = NEXT_MON
+    LAST = datetime.date(2026, 11, 20)
+
+    def setUp(self):
+        super().setUp()
+        from unittest import mock
+        from leaves import workload
+        patcher = mock.patch("leaves.transfer.today", return_value=self.TODAY)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.dev = make_staff("dev", self.maths)
+        self.dev.user.first_name = "Dev"
+        self.dev.user.save()
+        self.chitra_leave = self.apply(
+            self.chitra, start_date=self.FIRST.isoformat(), end_date=self.LAST.isoformat()
+        )
+        self.assign(self.chitra_leave, self.ben)
+        for row in self.rows(self.chitra_leave):
+            workload.decide_workload(workload=row, decision="accept", remarks="", actor=self.ben.user)
+        self.decide(self.chitra_leave, self.hod, "approve")
+        self.decide(self.chitra_leave, self.principal, "approve")
+        self.chitra_leave.refresh_from_db()
+
+    def row(self, date, assignee=None, **filters):
+        """The live request on ``date`` (Ben's, unless told otherwise)."""
+        return self.rows(self.chitra_leave, date=date, assigned_staff=assignee or self.ben, is_deleted=False, **filters).get()
+
+    def transfer(self, dates, to, person=None, remarks="Ben is unwell", leave=None, **extra):
+        from leaves import transfer
+        leave = leave or self.chitra_leave
+        ids = [str(self.row(d).pk) for d in dates]
+        data = {"assignee": str(to.pk), "workloads": ids, "remarks": remarks}
+        data.update(extra)
+        return transfer.transfer_workloads(application=leave, data=data, actor=(person or self.hod).user)

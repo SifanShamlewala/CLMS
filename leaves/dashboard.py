@@ -1,5 +1,6 @@
 """What each person sees first (spec section 12): decisions waiting, balances, upcoming leave,
 cover they were asked for, and recent alerts. Reads only; nothing here changes data."""
+from django.db.models import Q
 from django.utils import timezone
 
 from academics.models import AcademicYear
@@ -71,6 +72,10 @@ def _cover(profile):
     """Dates colleagues asked this person to cover that still wait for an answer."""
     rows = LeaveWorkload.objects.filter(
         assigned_staff=profile, is_deleted=False, status=LeaveWorkload.Status.PENDING,
-        leave_day__leave__status=Status.WORKLOAD_PENDING, leave_day__leave__is_deleted=False,
+        leave_day__leave__is_deleted=False,
+    ).filter(
+        # Waiting for cover, or an approved leave whose cover was handed over to this person.
+        Q(leave_day__leave__status=Status.WORKLOAD_PENDING)
+        | Q(leave_day__leave__status=Status.APPROVED, transferred_from__isnull=False)
     ).select_related("leave_day__leave__applicant__user").order_by("date", "id")
     return {"cover": list(rows[:SHOWN]), "cover_total": rows.count()}

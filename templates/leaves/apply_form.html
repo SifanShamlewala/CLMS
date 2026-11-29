@@ -1,7 +1,8 @@
 {% extends "base.html" %}
-{% block title %}Apply for leave | VSCLMS{% endblock %}
+{% block title %}{% if editing %}Edit leave #{{ editing.pk }}{% else %}Apply for leave{% endif %} | VSCLMS{% endblock %}
 {% block content %}
-<h1 class="h4 mb-3">Apply for leave</h1>
+<h1 class="h4 mb-3">{% if editing %}Edit leave application #{{ editing.pk }}{% else %}Apply for leave{% endif %}</h1>
+{% if editing %}<p class="text-muted">You can edit while the application is waiting for workload cover. If you change the dates or half days, the cover requests are closed and you ask your colleagues again. Nothing is saved until you confirm on the next page.</p>{% endif %}
 
 {% if blocker %}
 <div class="alert alert-warning" role="alert">{{ blocker }}</div>
@@ -13,6 +14,7 @@
 <form method="post" novalidate class="card card-body" style="max-width: 640px">
   {% csrf_token %}
   <input type="hidden" name="step" value="preview">
+  {% for name, value in part_fields %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
   {% include "partials/select.html" with name="leave_type" label="Leave type" options=leave_type_options blank="Choose a leave type" required=True %}
   <div class="row">
     <div class="col-md-6">{% include "partials/field.html" with name="start_date" label="From" type="date" required=True %}</div>
@@ -26,7 +28,7 @@
   {% endif %}
   <div class="mt-2">
     <button class="btn btn-primary" type="submit">Preview days</button>
-    <a class="btn btn-link" href="{% url 'leave_mine' %}">Cancel</a>
+    {% if editing %}<a class="btn btn-link" href="{% url 'leave_detail' editing.pk %}">Back to the application</a>{% else %}<a class="btn btn-link" href="{% url 'leave_mine' %}">Cancel</a>{% endif %}
   </div>
 </form>
 {% endif %}

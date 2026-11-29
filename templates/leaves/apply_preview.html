@@ -1,7 +1,7 @@
 {% extends "base.html" %}
-{% block title %}Check your leave | VSCLMS{% endblock %}
+{% block title %}{% if editing %}Check your changes{% else %}Check your leave{% endif %} | VSCLMS{% endblock %}
 {% block content %}
-<h1 class="h4 mb-3">Check your leave</h1>
+<h1 class="h4 mb-3">{% if editing %}Check your changes to leave #{{ editing.pk }}{% else %}Check your leave{% endif %}</h1>
 <p class="text-muted">Nothing is saved yet. The paid and unpaid split below is an estimate; it is worked out again when the Principal gives the final approval.</p>
 
 {% for warning in preview.warnings %}
@@ -62,9 +62,9 @@
       <div class="col"><div class="text-muted small">Leave without pay</div><div class="h5 mb-0">{{ preview.summary.lwp|floatformat:"-1" }}</div></div>
     </div>
   </div>
-  <p class="text-muted small">After you submit, the application starts as <strong>{{ preview.status_label }}</strong>. Changed a day to a half day? Choose “Update preview” to see the new totals first.</p>
+  <p class="text-muted small">After you {% if editing %}save{% else %}submit{% endif %}, the application {% if editing %}is{% else %}starts as{% endif %} <strong>{{ preview.status_label }}</strong>. Changed a day to a half day? Choose “Update preview” to see the new totals first.</p>
 
-  <button class="btn btn-primary" type="submit" name="step" value="submit">Submit application</button>
+  <button class="btn btn-primary" type="submit" name="step" value="submit">{% if editing %}Save changes{% else %}Submit application{% endif %}</button>
   <button class="btn btn-outline-secondary" type="submit" name="step" value="preview">Update preview</button>
   <button class="btn btn-link" type="submit" name="step" value="edit">Edit details</button>
 </form>

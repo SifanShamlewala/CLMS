@@ -91,6 +91,15 @@ class LeaveApplication(models.Model):
     def __str__(self):
         return f"{self.applicant} {self.start_date} to {self.end_date} ({self.status})"
 
+    def live_days(self):
+        """The leave days inside the application's own date range.
+
+        An edit can shorten a leave. A day it drops is deleted, or, when cover history still points
+        at it, kept as a retired row (cancelled, not counted, outside the range). Retired rows are
+        history only, so every page and calculation that works on "the days of this leave" uses this.
+        """
+        return self.days.filter(date__range=(self.start_date, self.end_date))
+
 
 class LeaveDay(models.Model):
     """One row per requested date. The single source of truth for day counts."""

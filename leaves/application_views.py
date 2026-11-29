@@ -1,5 +1,6 @@
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db.models import DecimalField, Q, Sum, Value
 from django.db.models.functions import Coalesce
@@ -13,7 +14,7 @@ from core.permissions import get_profile, role_required
 from core.validation import DomainError
 
 from . import applications
-from . import approvals, cancellation, reversal, workload
+from . import approvals, cancellation, editing, reversal, transfer, workload
 from .access import can_see_balance_details, can_view_application
 from .applications import APPLICANT_ROLES, days_text
 from .models import LeaveApplication, LeaveDay, LeaveWorkload, StaffLeaveBalance
@@ -47,9 +48,12 @@ def _leave_type_options(profile, year):
     return options
 
 
-def _render_form(request, profile, values, errors):
+def _render_form(request, profile, values, errors, editing_leave=None):
     year = applications.active_year()
     return render(request, "leaves/apply_form.html", {
+        "editing": editing_leave,
+        # Half-day choices travel with the form so an edit does not lose them.
+        "part_fields": [(k, v) for k, v in values.items() if k.startswith("part_")],
         "year": year,
         "blocker": applications.application_blocker(profile),
         "leave_type_options": _leave_type_options(profile, year),
@@ -80,6 +84,51 @@ def leave_apply(request):
     except DomainError as exc:
         return _render_form(request, profile, request.POST, exc.errors)
     return render(request, "leaves/apply_preview.html", {"preview": preview, "part_options": PART_OPTIONS})
+
+
+@APPLICANT
+@require_http_methods(["GET", "POST"])
+def leave_edit(request, pk):
+    """Edit an application that is still waiting for workload cover (decision D50)."""
+    profile = request.user.profile
+    application = _visible_application(request, pk)
+    if application.applicant_id != profile.pk:
+        raise PermissionDenied
+    if not editing.can_edit(application):
+        messages.error(request, editing.NOT_EDITABLE)
+        return redirect("leave_detail", pk=application.pk)
+    if request.method == "GET":
+        return _render_form(request, profile, editing.edit_values(application), {}, application)
+    step = request.POST.get("step", "preview")
+    if step == "edit":
+        return _render_form(request, profile, request.POST, {}, application)
+    try:
+        if step == "submit":
+            result = editing.edit_application(application=application, data=request.POST, actor=request.user)
+            note = f"Leave #{application.pk} updated. {next_step_text(result['leave'].status)}"
+            if result["cover_closed"]:
+                note += " The cover requests were closed; ask your colleagues again."
+            messages.success(request, note)
+            return redirect("leave_detail", pk=application.pk)
+        preview = editing.build_edit_preview(user=request.user, application=application, data=request.POST)
+    except DomainError as exc:
+        return _render_form(request, profile, request.POST, exc.errors, application)
+    return render(request, "leaves/apply_preview.html", {
+        "preview": preview, "part_options": PART_OPTIONS, "editing": application,
+    })
+
+
+@login_required
+@require_http_methods(["POST"])
+def leave_delete(request, pk):
+    application = _visible_application(request, pk)
+    try:
+        editing.delete_application(application=application, remarks=request.POST.get("remarks"), actor=request.user)
+    except DomainError as exc:
+        messages.error(request, exc.message)
+        return redirect("leave_detail", pk=application.pk)
+    messages.success(request, f"Leave #{application.pk} deleted. Its dates are free again.")
+    return redirect("leave_mine")
 
 
 @APPLICANT
@@ -126,7 +175,7 @@ def leave_mine(request):
 
 
 def _detail_context(request, application, errors=None, values=None):
-    days = list(application.days.select_related("holiday").order_by("date"))
+    days = list(application.live_days().select_related("holiday").order_by("date"))
     counted = sum((d.fraction for d in days if d.is_counted), 0)
     lwp = sum((d.fraction for d in days if d.is_counted and d.is_lwp), 0)
     reversed_days = [d for d in days if d.status == LeaveDay.Status.REVERSED and d.is_counted]
@@ -135,7 +184,7 @@ def _detail_context(request, application, errors=None, values=None):
     sees_balance = can_see_balance_details(request.user, application)
     cover = None
     if application.requires_workload:
-        cover = _cover_context(application, days, is_owner, values or {})
+        cover = _cover_context(application, days, is_owner, values or {}, request.user)
     stage = approvals.stage_for(profile, application) if profile is not None else None
     return {
         "application": application,
@@ -143,6 +192,8 @@ def _detail_context(request, application, errors=None, values=None):
         # The same people who may see the balance may read the reviewers' remarks.
         "sees_review": sees_balance,
         "can_cancel": is_owner and cancellation.no_action_taken(application),
+        "can_edit": is_owner and editing.can_edit(application),
+        "can_delete": is_owner and editing.can_delete(application),
         "approval_logs": list(application.approval_logs.select_related("action_by")) if sees_balance else [],
         "decision_stage": stage,
         "can_approve_now": stage is not None,
@@ -172,11 +223,11 @@ def _reversal_context(profile, application):
     return {"days": reversal.reversible_days(application)}
 
 
-def _cover_context(application, days, is_owner, values):
-    """Dates that need cover, each with its assignments, plus the assign form's choices."""
+def _cover_context(application, days, is_owner, values, user=None):
+    """Dates that need cover, each with its assignments, plus the assign and hand-over forms' choices."""
     rows = (
         LeaveWorkload.objects.filter(leave_day__leave=application, is_deleted=False)
-        .select_related("assigned_staff__user", "assigned_staff__department")
+        .select_related("assigned_staff__user", "assigned_staff__department", "transferred_from__assigned_staff__user")
         .order_by("date", "id")
     )
     by_day = {}
@@ -187,7 +238,17 @@ def _cover_context(application, days, is_owner, values):
     required_count, covered_count = workload.cover_summary(application)
     can_arrange = is_owner and application.status == LeaveApplication.Status.WORKLOAD_PENDING
     checked = set(values.getlist("dates")) if hasattr(values, "getlist") else set()
+    handover = None
+    if user is not None and transfer.may_transfer(user, application):
+        movable = transfer.transferable_rows(application)
+        if movable:
+            picked = set(values.getlist("workloads")) if hasattr(values, "getlist") else set()
+            handover = {
+                "rows": [{"row": row, "checked": str(row.pk) in picked} for row in movable],
+                "assignee_options": transfer.assignee_options(application),
+            }
     return {
+        "handover": handover,
         "dates": [
             {"day": d, "assignments": by_day.get(d.pk, []), "checked": d.date.isoformat() in checked}
             for d in needed
@@ -283,5 +344,22 @@ def leave_reverse(request, pk):
     messages.success(request, (
         f"Reversed {count} day{'' if count == 1 else 's'}. "
         + (f"{restored} day{'' if restored == '1' else 's'} returned to the balance." if result["restored"] else "Nothing needed to be returned to the balance.")
+    ))
+    return redirect("leave_detail", pk=application.pk)
+
+
+@login_required
+@require_http_methods(["POST"])
+def workload_transfer(request, pk):
+    application = _visible_application(request, pk)
+    try:
+        new_rows = transfer.transfer_workloads(application=application, data=request.POST, actor=request.user)
+    except DomainError as exc:
+        context = _detail_context(request, application, errors=exc.errors, values=request.POST)
+        return render(request, "leaves/leave_detail.html", context)
+    count = len(new_rows)
+    messages.success(request, (
+        f"Handed over {count} date{'' if count == 1 else 's'} to {workload.person_name(new_rows[0].assigned_staff)}. "
+        "They can now accept or reject it from their inbox."
     ))
     return redirect("leave_detail", pk=application.pk)

@@ -13,8 +13,11 @@ urlpatterns = [
     path("leaves/<int:pk>/", application_views.leave_detail, name="leave_detail"),
     path("leaves/<int:pk>/reverse/", application_views.leave_reverse, name="leave_reverse"),
     path("leaves/<int:pk>/cancel/", application_views.leave_cancel, name="leave_cancel"),
+    path("leaves/<int:pk>/edit/", application_views.leave_edit, name="leave_edit"),
+    path("leaves/<int:pk>/delete/", application_views.leave_delete, name="leave_delete"),
     # Workload cover
     path("leaves/<int:pk>/workload/assign/", application_views.workload_assign, name="workload_assign"),
+    path("leaves/<int:pk>/workload/transfer/", application_views.workload_transfer, name="workload_transfer"),
     path("workload/", workload_views.workload_inbox, name="workload_inbox"),
     path("workload/<int:pk>/decide/", workload_views.workload_decide, name="workload_decide"),
     path("workload/<int:pk>/remove/", application_views.workload_remove, name="workload_remove"),

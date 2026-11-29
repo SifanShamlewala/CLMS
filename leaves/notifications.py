@@ -162,6 +162,49 @@ def cover_closed(grouped, reason, actor):
     return sent
 
 
+def cover_transferred(leave, moves, assignee, reason, actor):
+    """Tell the new colleague, each colleague who was replaced, and the person on leave.
+
+    ``moves`` is a list of (old request, new request).
+    """
+    dates = [new.date for _, new in moves]
+    sent = notify(
+        [assignee], Kind.COVER_REQUESTED, "You were asked to cover work",
+        f"Cover for {_name(leave.applicant)} on {_dates(dates)} (leave #{leave.pk}) was handed over to you. "
+        f"Reason: {reason}",
+        actor=actor, leave=leave, url=reverse("workload_inbox"),
+    )
+    grouped = {}
+    for old, new in moves:
+        grouped.setdefault(old.assigned_staff, []).append(new.date)
+    for previous, previous_dates in grouped.items():
+        sent += notify(
+            [previous], Kind.COVER_CLOSED, "Your cover was handed over",
+            f"Your cover for {_name(leave.applicant)} on {_dates(previous_dates)} (leave #{leave.pk}) "
+            f"was handed over to {_name(assignee)}. Reason: {reason}",
+            actor=actor, leave=leave, url=reverse("workload_inbox"),
+        )
+    sent += notify(
+        [leave.applicant], Kind.LEAVE_PROGRESS, "Your cover changed",
+        f"Cover for your leave #{leave.pk} on {_dates(dates)} was handed over to {_name(assignee)}. "
+        f"They still need to accept. Reason: {reason}",
+        actor=actor, leave=leave,
+    )
+    return sent
+
+
+def handover_rejected(leave, row, remarks, actor):
+    """A colleague turned down a hand-over: tell whoever handed it over and the person on leave."""
+    recipients = [leave.applicant]
+    if row.assigned_by_id:
+        recipients.append(row.assigned_by)
+    text = (
+        f"{_name(row.assigned_staff)} rejected the hand-over of cover for {_day(row.date)} (leave #{leave.pk}). "
+        f"That date has no cover now and needs to be handed to someone else. Remarks: {remarks}"
+    )
+    return notify(recipients, Kind.COVER_ANSWERED, "Hand-over rejected", text, actor=actor, leave=leave)
+
+
 def head_approved(leave, actor, remarks):
     text = f"Your {leave.leave_type.name} application #{leave.pk} was approved by the head of department and now waits for the Principal."
     if remarks:

@@ -4,7 +4,7 @@ assignee_options), application, is_owner, errors, values.{% endcomment %}
 <h2 class="h5 mt-4">Workload cover</h2>
 <p class="text-muted">
   {{ cover.covered }} of {{ cover.required }} date{{ cover.required|pluralize }} covered and accepted.
-  Every date needs at least one colleague, and everyone asked must accept. If anyone rejects, the leave is rejected.
+  {% if application.status == "WORKLOAD_PENDING" %}Every date needs at least one colleague, and everyone asked must accept. If anyone rejects, the leave is rejected.{% endif %}
 </p>
 {% if errors.form %}<div class="alert alert-danger" role="alert">{{ errors.form }}</div>{% endif %}
 
@@ -24,6 +24,7 @@ assignee_options), application, is_owner, errors, values.{% endcomment %}
             {% elif w.status == "REJECTED" %}<span class="badge text-bg-danger">{{ w.get_status_display }}</span>
             {% elif w.status == "PENDING" %}<span class="badge text-bg-warning">{{ w.get_status_display }}</span>
             {% else %}<span class="badge text-bg-secondary">{{ w.get_status_display }}</span>{% endif %}
+            {% if w.transferred_from %}<span class="small text-muted">handed over from {{ w.transferred_from.assigned_staff.user.get_full_name|default:w.transferred_from.assigned_staff.user.get_username }}</span>{% endif %}
             {% if w.remarks %}<span class="small text-muted">“{{ w.remarks }}”</span>{% endif %}
             {% if cover.can_arrange and w.status == "PENDING" %}
             <form method="post" action="{% url 'workload_remove' w.pk %}" class="mb-0">
@@ -59,6 +60,31 @@ assignee_options), application, is_owner, errors, values.{% endcomment %}
       {% with err=errors|get_item:"dates" %}{% if err %}<div class="text-danger small mt-1">{{ err }}</div>{% endif %}{% endwith %}
     </div>
     <button class="btn btn-primary" type="submit">Ask for cover</button>
+  </form>
+</div>
+{% endif %}
+
+{% if cover.handover %}
+<div class="card card-body mb-4" style="max-width: 760px">
+  <h3 class="h6">Hand cover over to another colleague</h3>
+  <p class="text-muted small">Only accepted cover, for today or later, can be handed over. The new colleague has to accept. The earlier request stays in the history.</p>
+  <form method="post" action="{% url 'workload_transfer' application.pk %}" novalidate>
+    {% csrf_token %}
+    {% if errors.form %}<div class="alert alert-danger" role="alert">{{ errors.form }}</div>{% endif %}
+    <div class="mb-3">
+      <div class="form-label">Dates to hand over <span class="text-danger" aria-hidden="true">*</span></div>
+      {% for item in cover.handover.rows %}
+      <div class="form-check">
+        <input class="form-check-input" type="checkbox" name="workloads" value="{{ item.row.pk }}" id="id_handover_{{ item.row.pk }}"{% if item.checked %} checked{% endif %}>
+        <label class="form-check-label" for="id_handover_{{ item.row.pk }}">{{ item.row.date|date:"D, d M Y" }}
+          <span class="text-muted small">now with {{ item.row.assigned_staff.user.get_full_name|default:item.row.assigned_staff.user.get_username }}{% if item.row.status == "REJECTED" %} (rejected){% endif %}</span></label>
+      </div>
+      {% endfor %}
+      {% with err=errors|get_item:"workloads" %}{% if err %}<div class="text-danger small mt-1">{{ err }}</div>{% endif %}{% endwith %}
+    </div>
+    {% include "partials/select.html" with name="assignee" label="New colleague" options=cover.handover.assignee_options blank="Choose a colleague" required=True %}
+    {% include "partials/field.html" with name="remarks" label="Reason" required=True maxlength=300 %}
+    <button class="btn btn-primary" type="submit">Hand over</button>
   </form>
 </div>
 {% endif %}

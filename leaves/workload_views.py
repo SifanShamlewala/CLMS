@@ -34,8 +34,8 @@ def workload_inbox(request):
         row.leave = row.leave_day.leave
         row.can_answer = (
             row.status == LeaveWorkload.Status.PENDING
-            and row.leave.status == LeaveApplication.Status.WORKLOAD_PENDING
             and not row.leave.is_deleted
+            and (row.leave.status == LeaveApplication.Status.WORKLOAD_PENDING or workload.is_handover(row, row.leave))
         )
     base = request.GET.copy()
     base.pop("page", None)
@@ -66,7 +66,12 @@ def workload_decide(request, pk):
     except DomainError as exc:
         messages.error(request, exc.message)
         return redirect("workload_inbox")
-    if leave.status == LeaveApplication.Status.REJECTED:
+    if workload.is_handover(row, leave):
+        if request.POST.get("decision") == workload.REJECT:
+            messages.success(request, "You turned down the hand-over. The people responsible have been told.")
+        else:
+            messages.success(request, "Accepted. You now cover this date. Thank you.")
+    elif leave.status == LeaveApplication.Status.REJECTED:
         messages.success(request, f"You rejected the request. Leave #{leave.pk} is rejected as a result.")
     elif leave.status != LeaveApplication.Status.WORKLOAD_PENDING:
         messages.success(

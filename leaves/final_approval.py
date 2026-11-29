@@ -35,7 +35,7 @@ def finalize_approval(leave, *, actor, auto=False, remarks=""):
     final ``paid``, ``lwp`` and ``balance_after`` figures.
     """
     now = timezone.now()
-    days = list(leave.days.select_for_update().order_by("date"))
+    days = list(leave.live_days().select_for_update().order_by("date"))
     balance = (
         StaffLeaveBalance.objects.select_for_update()
         .filter(staff=leave.applicant, leave_type=leave.leave_type, academic_year=leave.academic_year)

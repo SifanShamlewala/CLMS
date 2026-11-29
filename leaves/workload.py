@@ -264,14 +264,36 @@ def decide_workload(*, workload, decision, remarks, actor):
         })
         if row.is_deleted or row.status != WStatus.PENDING:
             raise DomainError({"form": "This request was already answered or withdrawn."})
-        if leave.is_deleted or leave.status != Status.WORKLOAD_PENDING:
+        handover = is_handover(row, leave)
+        if leave.is_deleted or (leave.status != Status.WORKLOAD_PENDING and not handover):
             raise DomainError({"form": "This leave is no longer waiting for workload cover."})
         now = timezone.now()
         if cleaned["decision"] == ACCEPT:
             _accept(row, leave, remarks, profile, now)
+        elif handover:
+            _reject_handover(row, leave, remarks, now)
         else:
             _reject(row, leave, remarks, now)
     return leave
+
+
+def is_handover(row, leave):
+    """A request made by handing cover over on an approved leave (decision D60)."""
+    return row.transferred_from_id is not None and leave.status == Status.APPROVED and not leave.is_deleted
+
+
+def _reject_handover(row, leave, remarks, now):
+    """Turning down a hand-over never rejects the leave: it is already approved. The date is left
+    without cover, the people responsible are told, and the date can be handed on again."""
+    text = required_text(remarks, "remarks", MAX_REMARKS, "Remarks")
+    row.status, row.remarks, row.decided_at = WStatus.REJECTED, text, now
+    row.save(update_fields=["status", "remarks", "decided_at"])
+    actor = row.assigned_staff.user
+    audit.record(
+        "WORKLOAD_REJECTED", actor=actor, leave=leave, remarks=text,
+        before={"status": WStatus.PENDING, "date": row.date}, after={"status": WStatus.REJECTED, "handover": True},
+    )
+    notifications.handover_rejected(leave, row, text, actor)
 
 
 def _accept(row, leave, remarks, profile, now):
