@@ -3,7 +3,11 @@
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-3">
   <h1 class="h4 mb-0">Leave balances</h1>
-  <a class="btn btn-primary" href="{% url 'balance_create' %}">Set a balance</a>
+  <div class="d-flex flex-wrap gap-2">
+    <a class="btn btn-outline-secondary" href="{% url 'balance_overview' %}{% if selected %}?year={{ selected.pk }}{% endif %}">By department</a>
+    <a class="btn btn-outline-primary" href="{% url 'balance_import' %}{% if selected %}?year={{ selected.pk }}{% endif %}">Import from CSV</a>
+    <a class="btn btn-primary" href="{% url 'balance_create' %}">Set a balance</a>
+  </div>
 </div>
 
 {% if not selected %}

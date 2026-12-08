@@ -15,6 +15,7 @@ urlpatterns = [
     path("setup/academic-years/<int:pk>/activate/", views.year_activate, name="year_activate"),
     # Holidays
     path("setup/holidays/", views.holiday_list, name="holiday_list"),
+    path("setup/holidays/calendar/", views.holiday_calendar_action, name="holiday_calendar_action"),
     path("setup/holidays/new/", views.holiday_create, name="holiday_create"),
     path("setup/holidays/<int:pk>/edit/", views.holiday_edit, name="holiday_edit"),
     path("setup/holidays/<int:pk>/delete/", views.holiday_delete, name="holiday_delete"),

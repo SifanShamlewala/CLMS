@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% block title %}Leave balances | VSCLMS{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <h1 class="h4 mb-0">Leave balances by department</h1>
+  <div class="d-flex flex-wrap gap-2">
+    <a class="btn btn-outline-secondary" href="{% url 'balance_list' %}{% if selected %}?year={{ selected.pk }}{% endif %}">Detailed list</a>
+    <a class="btn btn-outline-primary" href="{% url 'balance_import' %}{% if selected %}?year={{ selected.pk }}{% endif %}">Import from CSV</a>
+    <a class="btn btn-primary" href="{% url 'balance_create' %}">Set a balance</a>
+  </div>
+</div>
+
+{% if not selected %}
+<div class="card card-body text-center py-5">
+  <p class="mb-3">Balances belong to an academic year. Add an academic year first.</p>
+  <div><a class="btn btn-primary" href="{% url 'year_create' %}">Add academic year</a></div>
+</div>
+{% else %}
+<form method="get" class="card card-body mb-3">
+  <div class="row g-2 align-items-end">
+    <div class="col-md-2">{% include "partials/select.html" with name="year" label="Academic year" options=year_options values=filters errors=None %}</div>
+    <div class="col-md-3">
+      <label class="form-label" for="id_q">Search</label>
+      <input id="id_q" name="q" class="form-control" value="{{ filters.q }}" placeholder="Name, username or employee ID">
+    </div>
+    <div class="col-md-3">{% include "partials/select.html" with name="department" label="Department" options=department_options blank="All departments" values=filters errors=None %}</div>
+    <div class="col-md-3">{% include "partials/select.html" with name="leave_type" label="Leave type" options=leave_type_options blank="All types" values=filters errors=None %}</div>
+    <div class="col-md-1 mb-3"><button class="btn btn-outline-primary w-100" type="submit">Filter</button></div>
+  </div>
+</form>
+
+<p class="text-muted">
+  {{ overview.summary.staff }} active staff member{{ overview.summary.staff|pluralize }} in {{ overview.summary.departments }} department{{ overview.summary.departments|pluralize }}, {{ selected.name }}.
+  Each box shows the days <strong>remaining</strong>. Anyone without a balance shows 0 and applies for leave without pay until one is set.
+  <a href="{% url 'balance_export' %}?year={{ selected.pk }}">Download all as CSV</a> to edit and upload again.
+</p>
+
+{% if overview.departments %}
+{% for block in overview.departments %}
+<div class="card mb-3 vs-panel">
+  <div class="card-body">
+    <div class="vs-panel-title"><span>{{ block.department.name }}</span><span class="badge text-bg-secondary">{{ block.rows|length }} staff</span></div>
+    <div class="table-responsive">
+      <table class="table align-middle mb-0">
+        <thead class="table-light">
+          <tr>
+            <th>Staff member</th>
+            {% for t in overview.leave_types %}<th class="text-end">{{ t.name }} <code>{{ t.code }}</code></th>{% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+        {% for row in block.rows %}
+          <tr>
+            <td>{{ row.staff.user.get_full_name|default:row.staff.user.get_username }}
+              <div class="text-muted small">{{ row.staff.employee_id }} &middot; {{ row.staff.get_role_display }}</div></td>
+            {% for c in row.cells %}
+            <td class="text-end">
+              {% if c.is_set %}
+                <strong>{{ c.remaining|floatformat:"-1" }}</strong>
+                <div class="text-muted small">of {{ c.total|floatformat:"-1" }}, used {{ c.used|floatformat:"-1" }}</div>
+                <a class="small" href="{% url 'balance_edit' c.balance.pk %}">Edit</a>
+              {% else %}
+                <strong class="text-muted">0</strong>
+                <div class="text-muted small">not set</div>
+                <a class="small" href="{% url 'balance_create' %}?staff={{ row.staff.pk }}&amp;leave_type={{ c.leave_type.pk }}&amp;academic_year={{ selected.pk }}">Set</a>
+              {% endif %}
+            </td>
+            {% endfor %}
+          </tr>
+        {% endfor %}
+        </tbody>
+        <tfoot>
+          <tr>
+            <td class="fw-semibold">Department total</td>
+            {% for t in block.totals %}<td class="text-end fw-semibold">{{ t.remaining|floatformat:"-1" }}<div class="text-muted small fw-normal">of {{ t.total|floatformat:"-1" }}</div></td>{% endfor %}
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  </div>
+</div>
+{% endfor %}
+<p class="text-muted small">“Used” counts only paid days that have been fully approved. Leave without pay is never deducted.</p>
+{% else %}
+<div class="card card-body text-center py-5">
+  {% if has_filters %}
+  <p class="mb-3">No staff match these filters.</p>
+  <div><a class="btn btn-outline-primary" href="{% url 'balance_overview' %}?year={{ selected.pk }}">Clear filters</a></div>
+  {% else %}
+  <p class="mb-3">There are no active staff members yet.</p>
+  <div><a class="btn btn-primary" href="{% url 'staff_create' %}">Add staff member</a></div>
+  {% endif %}
+</div>
+{% endif %}
+{% endif %}
+{% endblock %}

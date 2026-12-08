@@ -313,6 +313,62 @@ def delete_holiday(*, holiday, actor):
     return holiday
 
 
+# ------------------------------------------------------- calendar (several dates at once)
+MAX_CALENDAR_DATES = 62
+
+
+def _calendar_dates(data):
+    """The ticked dates of the calendar: at least one, no repeats, a sensible number."""
+    raw = [v.strip() for v in _getlist(data, "dates") if v and v.strip()]
+    if not raw:
+        raise DomainError({"dates": "Select at least one date on the calendar."})
+    days = sorted({parse_date(v, "dates", "Date") for v in raw})
+    if len(days) > MAX_CALENDAR_DATES:
+        raise DomainError({"dates": f"Select at most {MAX_CALENDAR_DATES} dates at a time."})
+    return days
+
+
+def _sum_adjustments(parts):
+    total = {"recalculated": 0, "flagged": 0, "cancelled": 0}
+    for part in parts:
+        for key in total:
+            total[key] += part.get(key, 0)
+    return total
+
+
+def add_holidays(*, data, actor):
+    """Make every ticked date a holiday with one name. All or nothing; each date follows the same rules as the
+    Add holiday form because it goes through ``create_holiday``. Returns ``{holidays, adjustment}``."""
+    require_administrator(actor)
+    year = parse_object(AcademicYear.objects.all(), data.get("academic_year"), "academic_year", "academic year")
+    name = validate({"name": lambda: required_text(data.get("name"), "name", 100, "Name")})["name"]
+    days = _calendar_dates(data)
+    created = []
+    with transaction.atomic():
+        for day in days:
+            try:
+                created.append(create_holiday(
+                    data={"academic_year": str(year.pk), "name": name, "date": day.isoformat()}, actor=actor,
+                ))
+            except DomainError as exc:
+                raise DomainError({"dates": f"{_fmt(day)}: {exc.message}"}) from None
+    return {"holidays": created, "adjustment": _sum_adjustments(h.adjustment for h in created)}
+
+
+def remove_holidays(*, data, actor):
+    """Remove the holiday on every ticked date (soft delete, like the Remove button). All or nothing."""
+    require_administrator(actor)
+    year = parse_object(AcademicYear.objects.all(), data.get("academic_year"), "academic_year", "academic year")
+    days = _calendar_dates(data)
+    found = {h.date: h for h in Holiday.objects.filter(academic_year=year, date__in=days, is_deleted=False)}
+    missing = [d for d in days if d not in found]
+    if missing:
+        raise DomainError({"dates": "No holiday on " + ", ".join(_fmt(d) for d in missing) + "."})
+    with transaction.atomic():
+        removed = [delete_holiday(holiday=found[d], actor=actor) for d in days]
+    return {"holidays": removed}
+
+
 # ----------------------------------------------------------------------- policy
 VALID_WEEKDAYS = {str(n) for n in range(7)}
 POLICY_FLAGS = (

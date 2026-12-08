@@ -1,0 +1,72 @@
+<div class="card vs-cal mb-4">
+  <div class="card-body">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+      <div class="btn-group" role="group" aria-label="Change month">
+        {% if calendar.prev %}<a class="btn btn-outline-secondary btn-sm" href="{% url 'holiday_list' %}?year={{ selected.pk }}&month={{ calendar.prev }}" aria-label="Previous month">&larr;</a>{% else %}<span class="btn btn-outline-secondary btn-sm disabled">&larr;</span>{% endif %}
+        {% if calendar.next %}<a class="btn btn-outline-secondary btn-sm" href="{% url 'holiday_list' %}?year={{ selected.pk }}&month={{ calendar.next }}" aria-label="Next month">&rarr;</a>{% else %}<span class="btn btn-outline-secondary btn-sm disabled">&rarr;</span>{% endif %}
+      </div>
+      <h2 class="h5 mb-0">{{ calendar.label }}</h2>
+      <div class="small text-muted d-none d-md-block">Tick dates, then add or remove them below</div>
+    </div>
+    <form method="post" action="{% url 'holiday_calendar_action' %}" id="vs-cal-form" novalidate>
+      {% csrf_token %}
+      <input type="hidden" name="academic_year" value="{{ selected.pk }}">
+      <input type="hidden" name="month" value="{{ calendar.value }}">
+      <div class="table-responsive">
+        <table class="vs-cal-table">
+          <thead><tr>{% for d in calendar.weekdays %}<th scope="col">{{ d }}</th>{% endfor %}</tr></thead>
+          <tbody>
+          {% for week in calendar.weeks %}
+            <tr>
+            {% for cell in week %}
+              <td class="vs-cal-cell{% if not cell.in_month %} other{% endif %}{% if cell.is_off %} off{% endif %}{% if cell.holiday %} is-holiday{% endif %}{% if cell.is_today %} today{% endif %}">
+                {% if cell.selectable and cell.in_month %}
+                <label class="vs-cal-label">
+                  <input type="checkbox" class="vs-cal-check" name="dates" value="{{ cell.iso }}" aria-label="{{ cell.date|date:'l, j F Y' }}{% if cell.holiday %}, holiday: {{ cell.holiday.name }}{% endif %}">
+                  <span class="vs-cal-box">
+                    <span class="vs-cal-num">{{ cell.date.day }}</span>
+                    {% if cell.holiday %}<span class="vs-cal-name">{{ cell.holiday.name|truncatechars:22 }}</span>{% elif cell.is_off %}<span class="vs-cal-name muted">Off</span>{% endif %}
+                  </span>
+                </label>
+                {% if cell.holiday %}<a class="vs-cal-edit" href="{% url 'holiday_edit' cell.holiday.pk %}">Edit</a>{% endif %}
+                {% else %}
+                <span class="vs-cal-box blank"><span class="vs-cal-num">{% if cell.in_month %}{{ cell.date.day }}{% endif %}</span></span>
+                {% endif %}
+              </td>
+            {% endfor %}
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <div class="vs-cal-legend small text-muted mt-2">
+        <span><i class="vs-dot holiday"></i> Holiday</span>
+        <span><i class="vs-dot off"></i> Weekly off (never counted)</span>
+        <span><i class="vs-dot today"></i> Today</span>
+        <span>Dates outside {{ selected.name }} cannot be ticked.</span>
+      </div>
+      <div class="row g-2 align-items-end mt-2">
+        <div class="col-md-5">
+          <label class="form-label" for="vs-cal-name">Holiday name (for the dates you add)</label>
+          <input class="form-control" id="vs-cal-name" name="name" maxlength="100" placeholder="e.g. Diwali">
+        </div>
+        <div class="col-md-7 d-flex flex-wrap gap-2 align-items-center">
+          <button class="btn btn-primary" type="submit" name="action" value="add">Add ticked dates as holidays</button>
+          <button class="btn btn-outline-danger" type="submit" name="action" value="remove" onclick="return confirm('Remove the holidays on the ticked dates?');">Remove ticked holidays</button>
+          <span class="small text-muted" id="vs-cal-count" aria-live="polite">0 dates ticked</span>
+        </div>
+      </div>
+    </form>
+  </div>
+</div>
+<script>
+  (function () {
+    var form = document.getElementById("vs-cal-form");
+    if (!form) return;
+    var out = document.getElementById("vs-cal-count");
+    form.addEventListener("change", function () {
+      var n = form.querySelectorAll(".vs-cal-check:checked").length;
+      out.textContent = n + (n === 1 ? " date ticked" : " dates ticked");
+    });
+  })();
+</script>

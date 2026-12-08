@@ -118,6 +118,8 @@ def balance_create(request):
         return _to_list(balance)
     active = AcademicYear.objects.filter(is_active=True).first()
     values = {"academic_year": str(active.pk)} if active else {}
+    # The department view links here with the person, type and year already chosen (display only; POST validates).
+    values.update({k: request.GET[k] for k in ("staff", "leave_type", "academic_year") if request.GET.get(k, "").isdigit()})
     return render(request, BALANCE_FORM, {**context, "errors": {}, "values": values})
 
 

@@ -1,4 +1,5 @@
 from django.contrib import messages
+from django.utils import timezone
 from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -7,7 +8,7 @@ from django.views.decorators.http import require_http_methods, require_POST
 from core.permissions import administrator_required
 from core.validation import DomainError
 
-from . import services
+from . import calendar as holiday_calendar, services
 from .models import AcademicYear, Holiday, LeaveType, PolicyConfig
 
 
@@ -160,9 +161,39 @@ def holiday_list(request):
     holidays = (
         selected.holidays.filter(is_deleted=False).order_by("date") if selected else []
     )
-    return render(request, "academics/holiday_list.html", {
-        "years": years, "selected": selected, "holidays": holidays,
-    })
+    context = {"years": years, "selected": selected, "holidays": holidays, "calendar": None}
+    if selected:
+        first = holiday_calendar.month_for(selected, request.GET.get("month"), timezone.localdate())
+        context["calendar"] = holiday_calendar.build_month(
+            selected, first, {h.date: h for h in holidays}, PolicyConfig.get().weekly_off_days_set, timezone.localdate(),
+        )
+    return render(request, "academics/holiday_list.html", context)
+
+
+@administrator_required
+@require_POST
+def holiday_calendar_action(request):
+    """Add or remove the holidays ticked on the calendar (one name for all added dates)."""
+    action = request.POST.get("action", "")
+    back = f"{reverse('holiday_list')}?year={request.POST.get('academic_year', '')}&month={request.POST.get('month', '')}"
+    try:
+        if action == "add":
+            result = services.add_holidays(data=request.POST, actor=request.user)
+            count = len(result["holidays"])
+            messages.success(
+                request,
+                f"{count} holiday{'s' if count != 1 else ''} added. {services.describe_adjustment(result['adjustment'])}".strip(),
+            )
+        elif action == "remove":
+            result = services.remove_holidays(data=request.POST, actor=request.user)
+            count = len(result["holidays"])
+            messages.success(request, f"{count} holiday{'s' if count != 1 else ''} removed.")
+        else:
+            messages.error(request, "Choose Add or Remove.")
+    except DomainError as exc:
+        for message in exc.errors.values():
+            messages.error(request, message)
+    return redirect(back)
 
 
 @administrator_required

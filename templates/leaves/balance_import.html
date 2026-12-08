@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}Import balances | VSCLMS{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <h1 class="h4 mb-0">Import leave balances from CSV</h1>
+  <div class="d-flex gap-2">
+    <a class="btn btn-outline-secondary" href="{% url 'balance_import_template' %}">Download template</a>
+    <a class="btn btn-outline-secondary" href="{% url 'balance_overview' %}{% if selected %}?year={{ selected.pk }}{% endif %}">Back to balances</a>
+  </div>
+</div>
+{% if errors.file %}<div class="alert alert-danger" role="alert">{{ errors.file }}</div>{% endif %}
+{% if errors.form %}<div class="alert alert-danger" role="alert">{{ errors.form }}</div>{% endif %}
+{% if errors.remarks and results %}<div class="alert alert-danger" role="alert">{{ errors.remarks }}</div>{% endif %}
+
+{% if not done and not ready %}
+<form method="post" enctype="multipart/form-data" novalidate class="card card-body mb-4" style="max-width: 720px">
+  {% csrf_token %}
+  <input type="hidden" name="step" value="upload">
+  {% include "partials/select.html" with name="year" label="Academic year" options=year_options required=True %}
+  <div class="mb-3">
+    <label class="form-label" for="id_file">CSV file</label>
+    <input class="form-control" type="file" id="id_file" name="file" accept=".csv,text/csv" required>
+    <div class="form-text">
+      Columns: employee_id, leave_type (the code, such as CL, or the name), total (whole or half days, 0 to 366).
+      Rows for people without a balance create one; rows with a different total change it. Nothing is saved until you have seen the check below and confirmed. If any row has a problem, nothing is applied.
+      <a href="{% url 'balance_export' %}?year={{ selected.pk }}">Download the current balances</a> as a starting point.
+    </div>
+  </div>
+  <div class="mb-3">
+    <label class="form-label" for="id_remarks">Reason for changing existing balances</label>
+    <textarea class="form-control{% if errors.remarks and not results %} is-invalid{% endif %}" id="id_remarks" name="remarks" rows="2" maxlength="300">{{ values.remarks }}</textarea>
+    {% if errors.remarks and not results %}<div class="invalid-feedback">{{ errors.remarks }}</div>{% endif %}
+    <div class="form-text">Recorded in the audit log for every changed balance. Needed only when the file changes balances that already exist.</div>
+  </div>
+  <div><button class="btn btn-primary" type="submit">Check file</button></div>
+</form>
+{% endif %}
+
+{% if results %}
+<h2 class="h5">{% if done %}Result{% else %}{% if filename %}{{ filename }}: {% endif %}{{ summary.total }} row{{ summary.total|pluralize }} checked{% endif %}{% if selected %}, {{ selected.name }}{% endif %}</h2>
+<p class="text-muted">
+  <span class="badge text-bg-success">{{ summary.create }} to create</span>
+  <span class="badge text-bg-primary">{{ summary.update }} to change</span>
+  <span class="badge text-bg-secondary">{{ summary.unchanged }} unchanged</span>
+  {% if summary.bad %}<span class="badge text-bg-danger">{{ summary.bad }} with problems</span>{% endif %}
+</p>
+{% if done %}
+  <div class="alert alert-success" role="alert">Applied. The balances now show in the <a href="{% url 'balance_overview' %}?year={{ selected.pk }}">department view</a>.</div>
+{% elif ready %}
+  <div class="alert alert-success" role="alert">Every row is valid. Nothing has been saved yet.</div>
+  <form method="post" class="mb-3">
+    {% csrf_token %}
+    <input type="hidden" name="step" value="confirm">
+    <button class="btn btn-success" type="submit">Apply {{ summary.create|add:summary.update }} change{{ summary.create|add:summary.update|pluralize }}</button>
+  </form>
+{% elif summary.bad %}
+  <div class="alert alert-warning" role="alert">Fix the file and upload it again. Nothing has been applied.</div>
+{% endif %}
+<div class="table-responsive">
+  <table class="table align-middle bg-white border">
+    <thead class="table-light"><tr><th>Row</th><th>Employee ID</th><th>Staff member</th><th>Department</th><th>Leave type</th><th class="text-end">Current total</th><th class="text-end">New total</th><th class="text-end">Used</th><th>Result</th></tr></thead>
+    <tbody>
+    {% for r in results %}
+      <tr>
+        <td>{{ r.number }}</td>
+        <td>{{ r.raw.employee_id }}</td>
+        <td>{% if r.staff %}{{ r.staff.user.get_full_name|default:r.staff.user.get_username }}{% else %}<span class="text-muted">?</span>{% endif %}</td>
+        <td>{% if r.staff %}{{ r.staff.department.name }}{% endif %}</td>
+        <td>{% if r.leave_type %}{{ r.leave_type.code }}{% else %}{{ r.raw.leave_type }}{% endif %}</td>
+        <td class="text-end">{% if r.balance %}{{ r.current_total|floatformat:"-1" }}{% else %}<span class="text-muted">0 (not set)</span>{% endif %}</td>
+        <td class="text-end">{% if r.new_total != None %}{{ r.new_total|floatformat:"-1" }}{% else %}{{ r.raw.total }}{% endif %}</td>
+        <td class="text-end">{% if r.balance %}{{ r.used|floatformat:"-1" }}{% endif %}</td>
+        <td>
+          {% if r.ok %}
+            {% if r.action == "create" %}<span class="badge text-bg-success">{% if done %}Created{% else %}Create{% endif %}</span>
+            {% elif r.action == "update" %}<span class="badge text-bg-primary">{% if done %}Changed{% else %}Change{% endif %}</span>
+            {% else %}<span class="badge text-bg-secondary">No change</span>{% endif %}
+          {% else %}
+            <span class="badge text-bg-danger">Problem</span>
+            <ul class="small mb-0 mt-1 ps-3">{% for e in r.errors %}<li>{{ e }}</li>{% endfor %}</ul>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}
