@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Link not valid | VSCLMS{% endblock %}
+{% block content %}
+<div class="vs-auth">
+  <div class="card shadow-sm"><div class="card-body p-4">
+    <h1 class="h4 mb-3">This link is no longer valid</h1>
+    <p>It may have expired, already been used, or been copied incompletely. Reset links work once and last one hour.</p>
+    <a class="btn btn-primary w-100" href="{% url 'forgot_password' %}">Ask for a new link</a>
+    <p class="text-center small mt-3 mb-0"><a href="{% url 'login' %}">Back to sign in</a></p>
+  </div></div>
+</div>
+{% endblock %}

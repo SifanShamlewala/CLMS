@@ -304,6 +304,9 @@ class LeaveApprovalLog(AppendOnlyModel):
         STAFF_UPDATED = "STAFF_UPDATED"
         STAFF_ACTIVE_CHANGED = "STAFF_ACTIVE_CHANGED"
         STAFF_PASSWORD_RESET = "STAFF_PASSWORD_RESET"
+        PASSWORD_CHANGED = "PASSWORD_CHANGED"
+        PASSWORD_RESET = "PASSWORD_RESET"
+        STAFF_IMPORTED = "STAFF_IMPORTED"
 
     # Empty for setup events (holidays, staff, policy ...) that belong to no leave.
     leave = models.ForeignKey(

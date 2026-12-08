@@ -116,6 +116,7 @@
         <form method="post" action="{% url 'logout' %}" class="d-flex flex-wrap align-items-center gap-2 mb-0">
           {% csrf_token %}
           <a class="btn btn-outline-light btn-sm" href="{% url 'notification_list' %}">Notifications{% if unread_notifications %} <span class="badge text-bg-danger">{{ unread_notifications }}</span>{% endif %}</a>
+          <a class="btn btn-outline-light btn-sm" href="{% url 'password_change' %}">Change password</a>
           <button class="btn btn-outline-light btn-sm" type="submit">Log out</button>
         </form>
       </div>

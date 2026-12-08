@@ -173,3 +173,9 @@ LOGGING = {
 # inside them. Emails go out through the MAILERS setting above (the console while developing).
 DEFAULT_FROM_EMAIL = os.environ.get("DJANGO_DEFAULT_FROM_EMAIL", "VSCLMS <no-reply@localhost>")
 SITE_URL = os.environ.get("VSCLMS_SITE_URL", "http://127.0.0.1:8000")
+
+# Passwords (changes request, sections 8 and 10): a reset link works for one hour and only once.
+PASSWORD_RESET_TIMEOUT = 60 * 60
+# Reset and welcome emails are sent from a background thread so the page answers equally fast whether
+# or not the address is registered. Tests send them inline so they can read the mailbox.
+PASSWORD_MAIL_IN_BACKGROUND = not TESTING

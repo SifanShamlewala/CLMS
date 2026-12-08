@@ -28,7 +28,7 @@ class ApprovalLogTests(ApprovalTestCase):
         self.assertEqual(list(rows), [first, second])
 
     def test_the_approved_action_list_is_all_there_plus_the_documented_additions(self):
-        self.assertEqual(len(Action.values), 35)  # 27 approved actions + 8 added on Day 11
+        self.assertEqual(len(Action.values), 38)  # 27 approved + 8 added on Day 11 + 3 for passwords and the staff import
         for name in ("HOD_APPROVED", "HOD_REJECTED", "PRINCIPAL_APPROVED", "PRINCIPAL_REJECTED",
                      "PRINCIPAL_AUTO_APPROVED", "WORKLOAD_TRANSFERRED", "STAFF_ROLE_CHANGED",
                      "ACADEMIC_YEAR_CREATED", "ACADEMIC_YEAR_UPDATED", "HOLIDAY_UPDATED", "POLICY_UPDATED",

@@ -233,3 +233,4 @@ form.card.card-body { padding: 1.4rem; }
 .vs-anon { max-width: 960px; margin: 0 auto; padding: 1.5rem 1rem; }
 .vs-anon:has(.vs-login) { max-width: none; padding: 0; }
 .vs-panel .card-body > a.small { display: inline-block; margin-top: .7rem; font-weight: 500; }
+.vs-auth { max-width: 440px; margin: 8vh auto 2rem; padding: 0 1rem; }

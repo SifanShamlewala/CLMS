@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}Import staff | VSCLMS{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h1 class="h4 mb-0">Import staff from CSV</h1>
+  <div class="d-flex gap-2">
+    <a class="btn btn-outline-secondary" href="{% url 'staff_import_template' %}">Download template</a>
+    <a class="btn btn-outline-secondary" href="{% url 'staff_list' %}">Back to staff</a>
+  </div>
+</div>
+{% if errors.file %}<div class="alert alert-danger" role="alert">{{ errors.file }}</div>{% endif %}
+{% if errors.form %}<div class="alert alert-danger" role="alert">{{ errors.form }}</div>{% endif %}
+
+{% if not summary or summary.bad %}
+<form method="post" enctype="multipart/form-data" novalidate class="card card-body mb-4" style="max-width: 720px">
+  {% csrf_token %}
+  <input type="hidden" name="step" value="upload">
+  <div class="mb-3">
+    <label class="form-label" for="id_file">CSV file</label>
+    <input class="form-control" type="file" id="id_file" name="file" accept=".csv,text/csv" required>
+    <div class="form-text">
+      Required columns: {{ required|join:", " }}. Optional: last_name, email, designation, role (STAFF, HOD or PRINCIPAL; blank means STAFF), phone, joined_on (YYYY-MM-DD), password.
+      Departments and designations are matched by name. If a row has no password, the person gets an email with a link to choose one, so the email is then required.
+      Nothing is saved until you have seen the check below and confirmed. If any row has a problem, nobody is imported.
+    </div>
+  </div>
+  <div><button class="btn btn-primary" type="submit">Check file</button></div>
+</form>
+{% endif %}
+
+{% if results %}
+<h2 class="h5">{% if filename %}{{ filename }}: {% endif %}{{ summary.total }} row{{ summary.total|pluralize }} checked</h2>
+{% if summary.bad %}
+  <div class="alert alert-warning" role="alert">{{ summary.bad }} row{{ summary.bad|pluralize }} with problems. Fix the file and upload it again. Nobody has been imported.</div>
+{% else %}
+  <div class="alert alert-success" role="alert">Every row is valid. Nothing has been saved yet.</div>
+  <form method="post" class="mb-3">
+    {% csrf_token %}
+    <input type="hidden" name="step" value="confirm">
+    <button class="btn btn-success" type="submit">Import {{ summary.total }} staff member{{ summary.total|pluralize }}</button>
+  </form>
+{% endif %}
+<div class="table-responsive">
+  <table class="table align-middle bg-white border">
+    <thead class="table-light"><tr><th>Row</th><th>Username</th><th>Name</th><th>Employee ID</th><th>Department</th><th>Role</th><th>Result</th></tr></thead>
+    <tbody>
+    {% for r in results %}
+      <tr>
+        <td>{{ r.number }}</td>
+        <td>{{ r.raw.username }}</td>
+        <td>{{ r.name }}{% if r.raw.email %}<div class="text-muted small">{{ r.raw.email }}</div>{% endif %}</td>
+        <td>{{ r.raw.employee_id }}</td>
+        <td>{{ r.raw.department }}</td>
+        <td>{{ r.raw.role }}</td>
+        <td>
+          {% if r.ok %}<span class="badge text-bg-success">Ready</span>{% if r.generated_password %}<div class="text-muted small">Password link by email</div>{% endif %}
+          {% else %}<span class="badge text-bg-danger">Problem</span>
+            <ul class="small mb-0 mt-1 ps-3">{% for e in r.errors %}<li>{{ e }}</li>{% endfor %}</ul>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}
