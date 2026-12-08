@@ -64,6 +64,14 @@ class HelperTests(TestCase):
         self.assertIsNone(last["next"])
         self.assertEqual((middle["prev"], middle["next"]), ("2026-11", "2027-01"))
 
+    def test_the_today_shortcut_points_at_the_month_holding_today(self):
+        inside = cal.build_month(self.year, D(2026, 8, 1), {}, set(), D(2026, 11, 20))
+        before = cal.build_month(self.year, D(2026, 8, 1), {}, set(), D(2026, 1, 5))
+        after = cal.build_month(self.year, D(2026, 8, 1), {}, set(), D(2028, 1, 5))
+        self.assertEqual(inside["today_value"], "2026-11")
+        self.assertIsNone(before["today_value"])   # today is outside the academic year
+        self.assertIsNone(after["today_value"])
+
     def test_navigation_crosses_the_new_year(self):
         grid = cal.build_month(self.year, D(2027, 1, 1), {}, set(), D(2026, 6, 1))
         self.assertEqual(grid["prev"], "2026-12")
@@ -127,6 +135,19 @@ class CalendarPageTests(TestCase):
             self.assertEqual(self.client.get(LIST).context["calendar"]["value"], "2026-11")
         with mock.patch("academics.views.timezone.localdate", return_value=D(2020, 1, 1)):
             self.assertEqual(self.client.get(LIST).context["calendar"]["value"], "2026-06")
+
+    def test_the_today_button_shows_only_when_another_month_is_open(self):
+        with mock.patch("academics.views.timezone.localdate", return_value=D(2026, 11, 20)):
+            elsewhere = self.client.get(f"{LIST}?month=2026-08").content.decode()
+            here = self.client.get(f"{LIST}?month=2026-11").content.decode()
+        self.assertIn(f"month=2026-11\">Today</a>", elsewhere)
+        self.assertNotIn(">Today</a>", here)
+
+    def test_the_grid_shows_neighbouring_month_days_but_never_lets_them_be_ticked(self):
+        page = self.client.get(f"{LIST}?month=2026-11").content.decode()
+        self.assertIn('value="2026-11-30"', page)
+        self.assertNotIn('value="2026-10-26"', page)    # a day of October shown on the November grid
+        self.assertIn('class="vs-cal-num">26</span>', page)
 
     def test_a_bad_month_value_does_not_break_the_page(self):
         self.assertEqual(self.client.get(f"{LIST}?month=banana").status_code, 200)

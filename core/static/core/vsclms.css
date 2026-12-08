@@ -235,29 +235,49 @@ form.card.card-body { padding: 1.4rem; }
 .vs-panel .card-body > a.small { display: inline-block; margin-top: .7rem; font-weight: 500; }
 .vs-auth { max-width: 440px; margin: 8vh auto 2rem; padding: 0 1rem; }
 
-/* holiday calendar */
-.vs-cal-table { width: 100%; border-collapse: separate; border-spacing: 4px; table-layout: fixed; min-width: 560px; }
-.vs-cal-table th { text-align: center; font-size: .78rem; font-weight: 600; color: var(--vs-muted); padding: .25rem 0; }
-.vs-cal-cell { position: relative; padding: 0; vertical-align: top; }
-.vs-cal-label { display: block; margin: 0; cursor: pointer; }
+/* holiday calendar: a month grid like a calendar app */
+.vs-cal-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem; margin-bottom: 1rem; }
+.vs-cal-title { margin: 0; font-size: 1.45rem; font-weight: 600; letter-spacing: -.01em; }
+.vs-cal-nav { display: flex; gap: .5rem; align-items: center; }
+.vs-cal-nav .btn-group .btn { min-width: 2.2rem; font-size: 1.1rem; line-height: 1; padding-top: .3rem; padding-bottom: .3rem; }
+.vs-cal-grid { border: 1px solid var(--vs-line); border-radius: var(--vs-radius); overflow-x: auto; background: #fff; }
+.vs-cal-table { width: 100%; min-width: 640px; border-collapse: collapse; table-layout: fixed; }
+.vs-cal-table th { text-align: center; text-transform: uppercase; font-size: .7rem; font-weight: 600; letter-spacing: .06em; color: var(--vs-muted); padding: .55rem 0; background: #f6f9fa; border-bottom: 1px solid var(--vs-line); }
+.vs-cal-cell { position: relative; padding: 0; vertical-align: top; border-right: 1px solid var(--vs-line); border-bottom: 1px solid var(--vs-line); }
+.vs-cal-table tr > td:last-child { border-right: 0; }
+.vs-cal-table tbody tr:last-child > td { border-bottom: 0; }
+.vs-cal-label { display: block; margin: 0; cursor: pointer; height: 100%; }
 .vs-cal-check { position: absolute; opacity: 0; pointer-events: none; }
-.vs-cal-box { display: flex; flex-direction: column; gap: 2px; min-height: 64px; padding: .35rem .45rem; border: 1px solid var(--vs-line); border-radius: var(--vs-radius-sm); background: #fff; transition: background .1s, border-color .1s; }
-.vs-cal-box.blank { background: transparent; border-color: transparent; }
-.vs-cal-label:hover .vs-cal-box { border-color: var(--vs-teal); }
-.vs-cal-check:checked + .vs-cal-box { background: var(--vs-teal); border-color: var(--vs-teal-dark); color: #fff; }
-.vs-cal-check:checked + .vs-cal-box .vs-cal-name { color: #e2f1f2; }
-.vs-cal-check:focus-visible + .vs-cal-box { outline: 3px solid rgba(23,112,122,.45); outline-offset: 1px; }
-.vs-cal-num { font-weight: 600; font-size: .9rem; }
-.vs-cal-name { font-size: .72rem; line-height: 1.2; color: var(--vs-amber); font-weight: 600; word-break: break-word; }
-.vs-cal-name.muted { color: var(--vs-muted); font-weight: 400; }
-.vs-cal-cell.off .vs-cal-box { background: #eef2f4; }
-.vs-cal-cell.is-holiday .vs-cal-box { background: var(--vs-amber-soft); border-color: #e6c987; }
-.vs-cal-cell.is-holiday .vs-cal-check:checked + .vs-cal-box { background: var(--vs-teal); }
-.vs-cal-cell.today .vs-cal-box { box-shadow: inset 0 0 0 2px var(--vs-teal); }
-.vs-cal-cell.other .vs-cal-box { opacity: .35; }
-.vs-cal-edit { position: absolute; top: 4px; right: 6px; font-size: .68rem; text-decoration: none; }
+.vs-cal-box { position: relative; display: block; min-height: 100px; padding: .45rem .5rem .6rem; transition: background .12s; }
+.vs-cal-box.blank { cursor: default; }
+.vs-cal-num { display: inline-grid; place-items: center; min-width: 1.7rem; height: 1.7rem; padding: 0 .3rem; border-radius: 999px; font-size: .88rem; font-weight: 500; font-variant-numeric: tabular-nums; }
+.vs-cal-label:hover .vs-cal-box { background: #f1f7f8; }
+.vs-cal-cell.off { background: #eef3f5; }
+.vs-cal-cell.off .vs-cal-num { color: #51646d; }
+.vs-cal-cell.off .vs-cal-label:hover .vs-cal-box { background: #e4edf0; }
+.vs-cal-cell.other { background: #fbfcfc; }
+.vs-cal-cell.other .vs-cal-num { color: #b9c4c9; }
+.vs-cal-cell.today .vs-cal-num { background: var(--vs-teal); color: #fff; font-weight: 600; }
+.vs-cal-chip { display: block; margin-top: .3rem; padding: .15rem .45rem; border-radius: 4px; border-left: 3px solid var(--vs-amber); background: var(--vs-amber-soft); color: #6d4306; font-size: .75rem; font-weight: 600; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vs-cal-edit { position: absolute; right: .5rem; bottom: .35rem; font-size: .72rem; text-decoration: none; color: var(--vs-muted); }
+.vs-cal-edit:hover { color: var(--vs-teal-dark); text-decoration: underline; }
+.vs-cal-check:checked + .vs-cal-box { background: #d9eef0; box-shadow: inset 0 0 0 2px var(--vs-teal); }
+.vs-cal-check:checked + .vs-cal-box::after { content: "\2713"; position: absolute; top: .4rem; right: .45rem; width: 1.3rem; height: 1.3rem; border-radius: 50%; background: var(--vs-teal); color: #fff; font-size: .8rem; line-height: 1.3rem; text-align: center; }
+.vs-cal-check:focus-visible + .vs-cal-box { outline: 3px solid rgba(23,112,122,.55); outline-offset: -3px; }
 .vs-cal-legend { display: flex; flex-wrap: wrap; gap: .4rem 1.2rem; }
-.vs-dot { display: inline-block; width: .8em; height: .8em; border-radius: 3px; vertical-align: -.05em; border: 1px solid var(--vs-line); }
-.vs-dot.holiday { background: var(--vs-amber-soft); border-color: #e6c987; }
-.vs-dot.off { background: #eef2f4; }
-.vs-dot.today { box-shadow: inset 0 0 0 2px var(--vs-teal); background: #fff; }
+.vs-dot { display: inline-block; width: .85em; height: .85em; border-radius: 3px; vertical-align: -.1em; border: 1px solid var(--vs-line); }
+.vs-dot.holiday { background: var(--vs-amber-soft); border-color: var(--vs-amber); }
+.vs-dot.off { background: #eef3f5; }
+.vs-dot.today { background: var(--vs-teal); border-color: var(--vs-teal); border-radius: 50%; }
+.vs-dot.picked { background: #d9eef0; border-color: var(--vs-teal); }
+@media (max-width: 575.98px) {
+  .vs-cal-table { min-width: 0; }
+  .vs-cal-box { min-height: 64px; padding: .3rem .25rem; }
+  .vs-cal-num { min-width: 1.5rem; height: 1.5rem; font-size: .8rem; }
+  .vs-cal-chip { font-size: .6rem; padding: .05rem .2rem; border-left-width: 2px; }
+  .vs-cal-edit { display: none; }  /* the list below the calendar has an Edit button for every holiday */
+  .vs-cal-check:checked + .vs-cal-box::after { top: .25rem; right: .2rem; width: 1rem; height: 1rem; font-size: .65rem; line-height: 1rem; }
+}
+
+/* the year switcher used the default Bootstrap blue */
+.nav-pills { --bs-nav-pills-link-active-bg: var(--vs-teal); }

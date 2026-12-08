@@ -1,18 +1,20 @@
 <div class="card vs-cal mb-4">
   <div class="card-body">
-    <div class="d-flex justify-content-between align-items-center mb-3">
-      <div class="btn-group" role="group" aria-label="Change month">
-        {% if calendar.prev %}<a class="btn btn-outline-secondary btn-sm" href="{% url 'holiday_list' %}?year={{ selected.pk }}&month={{ calendar.prev }}" aria-label="Previous month">&larr;</a>{% else %}<span class="btn btn-outline-secondary btn-sm disabled">&larr;</span>{% endif %}
-        {% if calendar.next %}<a class="btn btn-outline-secondary btn-sm" href="{% url 'holiday_list' %}?year={{ selected.pk }}&month={{ calendar.next }}" aria-label="Next month">&rarr;</a>{% else %}<span class="btn btn-outline-secondary btn-sm disabled">&rarr;</span>{% endif %}
+    <div class="vs-cal-toolbar">
+      <h2 class="vs-cal-title">{{ calendar.label }}</h2>
+      <div class="vs-cal-nav">
+        {% if calendar.today_value and calendar.today_value != calendar.value %}<a class="btn btn-outline-secondary btn-sm" href="{% url 'holiday_list' %}?year={{ selected.pk }}&month={{ calendar.today_value }}">Today</a>{% endif %}
+        <div class="btn-group" role="group" aria-label="Change month">
+          {% if calendar.prev %}<a class="btn btn-outline-secondary btn-sm" href="{% url 'holiday_list' %}?year={{ selected.pk }}&month={{ calendar.prev }}" aria-label="Previous month">&#8249;</a>{% else %}<span class="btn btn-outline-secondary btn-sm disabled">&#8249;</span>{% endif %}
+          {% if calendar.next %}<a class="btn btn-outline-secondary btn-sm" href="{% url 'holiday_list' %}?year={{ selected.pk }}&month={{ calendar.next }}" aria-label="Next month">&#8250;</a>{% else %}<span class="btn btn-outline-secondary btn-sm disabled">&#8250;</span>{% endif %}
+        </div>
       </div>
-      <h2 class="h5 mb-0">{{ calendar.label }}</h2>
-      <div class="small text-muted d-none d-md-block">Tick dates, then add or remove them below</div>
     </div>
     <form method="post" action="{% url 'holiday_calendar_action' %}" id="vs-cal-form" novalidate>
       {% csrf_token %}
       <input type="hidden" name="academic_year" value="{{ selected.pk }}">
       <input type="hidden" name="month" value="{{ calendar.value }}">
-      <div class="table-responsive">
+      <div class="vs-cal-grid">
         <table class="vs-cal-table">
           <thead><tr>{% for d in calendar.weekdays %}<th scope="col">{{ d }}</th>{% endfor %}</tr></thead>
           <tbody>
@@ -25,12 +27,12 @@
                   <input type="checkbox" class="vs-cal-check" name="dates" value="{{ cell.iso }}" aria-label="{{ cell.date|date:'l, j F Y' }}{% if cell.holiday %}, holiday: {{ cell.holiday.name }}{% endif %}">
                   <span class="vs-cal-box">
                     <span class="vs-cal-num">{{ cell.date.day }}</span>
-                    {% if cell.holiday %}<span class="vs-cal-name">{{ cell.holiday.name|truncatechars:22 }}</span>{% elif cell.is_off %}<span class="vs-cal-name muted">Off</span>{% endif %}
+                    {% if cell.holiday %}<span class="vs-cal-chip" title="{{ cell.holiday.name }}">{{ cell.holiday.name }}</span>{% endif %}
                   </span>
                 </label>
-                {% if cell.holiday %}<a class="vs-cal-edit" href="{% url 'holiday_edit' cell.holiday.pk %}">Edit</a>{% endif %}
+                {% if cell.holiday %}<a class="vs-cal-edit" href="{% url 'holiday_edit' cell.holiday.pk %}" aria-label="Edit {{ cell.holiday.name }}">Edit</a>{% endif %}
                 {% else %}
-                <span class="vs-cal-box blank"><span class="vs-cal-num">{% if cell.in_month %}{{ cell.date.day }}{% endif %}</span></span>
+                <span class="vs-cal-box blank"><span class="vs-cal-num">{{ cell.date.day }}</span></span>
                 {% endif %}
               </td>
             {% endfor %}
@@ -43,7 +45,8 @@
         <span><i class="vs-dot holiday"></i> Holiday</span>
         <span><i class="vs-dot off"></i> Weekly off (never counted)</span>
         <span><i class="vs-dot today"></i> Today</span>
-        <span>Dates outside {{ selected.name }} cannot be ticked.</span>
+        <span><i class="vs-dot picked"></i> Ticked</span>
+        <span>Click a date to tick it. Days outside {{ selected.name }} cannot be ticked.</span>
       </div>
       <div class="row g-2 align-items-end mt-2">
         <div class="col-md-5">

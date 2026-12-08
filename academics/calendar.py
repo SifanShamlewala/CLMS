@@ -62,4 +62,6 @@ def build_month(academic_year, first, holidays, off_days, today):
         "weeks": weeks,
         "prev": previous.strftime("%Y-%m") if previous >= low else None,
         "next": following.strftime("%Y-%m") if following <= high else None,
+        # the month holding today, for the Today button; None when today is outside the academic year
+        "today_value": today.strftime("%Y-%m") if low <= _first(today) <= high else None,
     }
