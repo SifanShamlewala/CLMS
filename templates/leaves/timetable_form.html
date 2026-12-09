@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}{% if mode == "create" %}Add{% else %}Edit{% endif %} lecture | VSCLMS{% endblock %}
+{% block content %}
+<h1 class="h4 mb-3">{% if mode == "create" %}Add a lecture{% else %}Edit lecture{% endif %}</h1>
+{% if errors.form %}<div class="alert alert-danger" role="alert">{{ errors.form }}</div>{% endif %}
+<form method="post" novalidate class="card card-body" style="max-width: 560px">
+  {% csrf_token %}
+  {% if mode == "create" %}
+    {% include "partials/select.html" with name="staff" label="Staff member" options=staff_options blank="Choose a staff member" required=True %}
+  {% else %}
+    <dl class="row mb-3"><dt class="col-sm-4">Staff member</dt><dd class="col-sm-8">{{ lecture.staff.user.get_full_name|default:lecture.staff.user.get_username }} ({{ lecture.staff.employee_id }}, {{ lecture.staff.department.name }})</dd></dl>
+  {% endif %}
+  {% include "partials/select.html" with name="weekday" label="Day of the week" options=weekday_options required=True help="The timetable repeats every week." %}
+  <div class="row">
+    <div class="col-sm-6">{% include "partials/field.html" with name="start_time" label="Starts" type="time" required=True %}</div>
+    <div class="col-sm-6">{% include "partials/field.html" with name="end_time" label="Ends" type="time" required=True help="A lab that runs over several periods is one lecture with a longer time." %}</div>
+  </div>
+  {% include "partials/field.html" with name="subject" label="Subject" maxlength=80 required=True %}
+  {% include "partials/field.html" with name="class_name" label="Class or section" maxlength=60 %}
+  <div>
+    <button class="btn btn-primary" type="submit">Save lecture</button>
+    <a class="btn btn-link" href="{% url 'timetable_list' %}">Cancel</a>
+  </div>
+</form>
+{% endblock %}

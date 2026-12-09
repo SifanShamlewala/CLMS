@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Timetable | VSCLMS{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <h1 class="h4 mb-0">Weekly timetable</h1>
+  <div class="d-flex flex-wrap gap-2">
+    <a class="btn btn-outline-primary" href="{% url 'timetable_import' %}">Import from CSV</a>
+    <a class="btn btn-outline-secondary" href="{% url 'timetable_export' %}">Download CSV</a>
+    <a class="btn btn-primary" href="{% url 'timetable_create' %}">Add a lecture</a>
+  </div>
+</div>
+<p class="text-muted">The timetable repeats every week. When someone applies for leave, they arrange a colleague for each lecture they teach on the leave dates. {% if without %}<strong>{{ without }}</strong> active staff member{{ without|pluralize }} {{ without|pluralize:"has,have" }} no lectures yet; for them cover stays per whole day.{% endif %}</p>
+
+<form method="get" class="card card-body mb-3">
+  <div class="row g-2 align-items-end">
+    <div class="col-md-4">
+      <label class="form-label" for="id_q">Search</label>
+      <input id="id_q" name="q" class="form-control" value="{{ filters.q }}" placeholder="Name, username or employee ID">
+    </div>
+    <div class="col-md-4">
+      {% include "partials/select.html" with name="department" label="Department" options=department_options blank="All departments" values=filters errors=None %}
+    </div>
+    <div class="col-md-2 mb-3">
+      <div class="form-check"><input class="form-check-input" type="checkbox" name="all" value="1" id="id_all"{% if filters.all %} checked{% endif %}><label class="form-check-label" for="id_all">Show switched-off</label></div>
+    </div>
+    <div class="col-md-2 mb-3"><button class="btn btn-outline-primary w-100" type="submit">Filter</button></div>
+  </div>
+</form>
+
+{% for person in page_obj %}
+<div class="card mb-3">
+  <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <span><strong>{{ person.user.get_full_name|default:person.user.get_username }}</strong>
+      <span class="text-muted small">{{ person.employee_id }}, {{ person.department.name }}</span></span>
+    <a class="btn btn-sm btn-outline-primary" href="{% url 'timetable_create' %}?staff={{ person.pk }}">Add a lecture</a>
+  </div>
+  {% if person.shown_lectures %}
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead class="table-light"><tr><th>Day</th><th>Time</th><th>Subject</th><th>Class</th><th></th></tr></thead>
+      <tbody>
+      {% for l in person.shown_lectures %}
+        <tr{% if not l.is_active %} class="text-muted"{% endif %}>
+          <td>{{ l.get_weekday_display }}</td>
+          <td>{{ l.start_time|time:"H:i" }} to {{ l.end_time|time:"H:i" }}</td>
+          <td>{{ l.subject }}{% if not l.is_active %} <span class="badge text-bg-secondary">Off</span>{% endif %}</td>
+          <td>{{ l.class_name }}</td>
+          <td class="text-end">
+            <a class="btn btn-sm btn-outline-secondary" href="{% url 'timetable_edit' l.pk %}">Edit</a>
+            <form method="post" action="{% url 'timetable_toggle' l.pk %}" class="d-inline">
+              {% csrf_token %}<button class="btn btn-sm btn-outline-secondary" type="submit">{% if l.is_active %}Switch off{% else %}Switch on{% endif %}</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="card-body text-muted small">No lectures yet.</div>
+  {% endif %}
+</div>
+{% empty %}
+<div class="card card-body text-center py-5">
+  <p class="mb-0">{% if has_filters %}Nobody matches these filters.{% else %}There is no staff to show yet.{% endif %}</p>
+</div>
+{% endfor %}
+{% include "partials/pagination.html" %}
+{% endblock %}

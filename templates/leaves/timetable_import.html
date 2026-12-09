@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% block title %}Import timetable | VSCLMS{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <h1 class="h4 mb-0">Import the weekly timetable from CSV</h1>
+  <div class="d-flex gap-2">
+    <a class="btn btn-outline-secondary" href="{% url 'timetable_import_template' %}">Download template</a>
+    <a class="btn btn-outline-secondary" href="{% url 'timetable_list' %}">Back to timetable</a>
+  </div>
+</div>
+{% if errors.file %}<div class="alert alert-danger" role="alert">{{ errors.file }}</div>{% endif %}
+{% if errors.form %}<div class="alert alert-danger" role="alert">{{ errors.form }}</div>{% endif %}
+
+{% if not done and not ready %}
+<form method="post" enctype="multipart/form-data" novalidate class="card card-body mb-4" style="max-width: 720px">
+  {% csrf_token %}
+  <input type="hidden" name="step" value="upload">
+  <div class="mb-3">
+    <label class="form-label" for="id_file">CSV file</label>
+    <input class="form-control" type="file" id="id_file" name="file" accept=".csv,text/csv" required>
+    <div class="form-text">
+      Columns: employee_id, weekday (Monday to Saturday), start_time and end_time (such as 09:00), subject, class_name (may be empty).
+      A row for a lecture that already exists (same person, day and start time) changes it; any other row adds one.
+      Nothing is saved until you have seen the check below and confirmed. If any row has a problem, nothing is applied.
+    </div>
+  </div>
+  <div class="form-check mb-3">
+    <input class="form-check-input" type="checkbox" name="replace" id="id_replace"{% if values.replace %} checked{% endif %}>
+    <label class="form-check-label" for="id_replace">Replace: switch off the other lectures of the people in this file</label>
+    <div class="form-text">Use it when the file is a person's whole timetable, for example at the start of a term. Switched-off lectures stay in the history.</div>
+  </div>
+  <div><button class="btn btn-primary" type="submit">Check file</button></div>
+</form>
+{% endif %}
+
+{% if results %}
+<h2 class="h5">{% if done %}Result{% else %}{% if filename %}{{ filename }}: {% endif %}{{ summary.total }} row{{ summary.total|pluralize }} checked{% endif %}</h2>
+<p class="text-muted">
+  <span class="badge text-bg-success">{{ summary.create }} to add</span>
+  <span class="badge text-bg-primary">{{ summary.update }} to change</span>
+  <span class="badge text-bg-secondary">{{ summary.unchanged }} unchanged</span>
+  {% if summary.bad %}<span class="badge text-bg-danger">{{ summary.bad }} with problems</span>{% endif %}
+</p>
+{% if done %}
+  <div class="alert alert-success" role="alert">Applied. The lectures now show in the <a href="{% url 'timetable_list' %}">timetable</a>.</div>
+{% elif ready %}
+  <div class="alert alert-success" role="alert">Every row is valid. Nothing has been saved yet.</div>
+  <form method="post" class="mb-3">
+    {% csrf_token %}
+    <input type="hidden" name="step" value="confirm">
+    <button class="btn btn-success" type="submit">Apply {{ summary.create|add:summary.update }} change{{ summary.create|add:summary.update|pluralize }}</button>
+  </form>
+{% elif summary.bad %}
+  <div class="alert alert-warning" role="alert">Fix the file and upload it again. Nothing has been applied.</div>
+{% endif %}
+<div class="table-responsive">
+  <table class="table align-middle bg-white border">
+    <thead class="table-light"><tr><th>Row</th><th>Employee ID</th><th>Staff member</th><th>Day</th><th>Time</th><th>Subject</th><th>Class</th><th>Result</th></tr></thead>
+    <tbody>
+    {% for r in results %}
+      <tr>
+        <td>{{ r.number }}</td>
+        <td>{{ r.raw.employee_id }}</td>
+        <td>{% if r.staff %}{{ r.staff.user.get_full_name|default:r.staff.user.get_username }} <span class="text-muted small">{{ r.staff.department.name }}</span>{% else %}<span class="text-muted">?</span>{% endif %}</td>
+        <td>{{ r.raw.weekday }}</td>
+        <td>{{ r.raw.start_time }} to {{ r.raw.end_time }}</td>
+        <td>{{ r.raw.subject }}</td>
+        <td>{{ r.raw.class_name }}</td>
+        <td>
+          {% if r.ok %}
+            {% if r.action == "create" %}<span class="badge text-bg-success">{% if done %}Added{% else %}Add{% endif %}</span>
+            {% elif r.action == "update" %}<span class="badge text-bg-primary">{% if done %}Changed{% else %}Change{% endif %}</span>
+            {% else %}<span class="badge text-bg-secondary">No change</span>{% endif %}
+          {% else %}
+            <span class="badge text-bg-danger">Problem</span>
+            <ul class="small mb-0 mt-1 ps-3">{% for e in r.errors %}<li>{{ e }}</li>{% endfor %}</ul>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}

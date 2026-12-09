@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Transfer requests | VSCLMS{% endblock %}
+{% block content %}
+<h1 class="h4 mb-3">Transfer requests</h1>
+<p class="text-muted">A colleague who accepted cover asks to hand it to someone else. Approving asks the new colleague to accept; rejecting leaves the cover with the colleague who asked.</p>
+
+<h2 class="h5">Waiting for a decision</h2>
+{% if waiting %}
+<div class="table-responsive">
+  <table class="table align-middle bg-white border">
+    <thead class="table-light"><tr><th>Date and lecture</th><th>Leave</th><th>From</th><th>To</th><th>Reason</th><th style="min-width: 280px">Decision</th></tr></thead>
+    <tbody>
+    {% for t in waiting %}
+      {% with leave=t.workload.leave_day.leave %}
+      <tr>
+        <td>{{ t.workload.date|date:"D, d M Y" }}<div class="small text-muted">{{ t.workload.slot_text }}</div></td>
+        <td><a href="{% url 'leave_detail' leave.pk %}">#{{ leave.pk }}</a>
+          <div class="small text-muted">{{ leave.applicant.user.get_full_name|default:leave.applicant.user.get_username }}, {{ leave.applicant.department.name }}</div></td>
+        <td>{{ t.workload.assigned_staff.user.get_full_name|default:t.workload.assigned_staff.user.get_username }}</td>
+        <td>{{ t.proposed_assignee.user.get_full_name|default:t.proposed_assignee.user.get_username }}</td>
+        <td>{{ t.reason }}</td>
+        <td>
+          {% if t.can_decide %}
+          <form method="post" action="{% url 'transfer_decide' t.pk %}" class="mb-0">
+            {% csrf_token %}
+            <input class="form-control form-control-sm mb-2" type="text" name="remarks" maxlength="300" placeholder="Remarks (required to reject)" aria-label="Remarks for request {{ t.pk }}">
+            <button class="btn btn-sm btn-success" type="submit" name="decision" value="approve">Approve</button>
+            <button class="btn btn-sm btn-outline-danger" type="submit" name="decision" value="reject">Reject</button>
+          </form>
+          {% else %}<span class="text-muted small">Someone else decides this one</span>{% endif %}
+        </td>
+      </tr>
+      {% endwith %}
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="card card-body text-center py-4 mb-4"><p class="mb-0">Nothing is waiting for you.</p></div>
+{% endif %}
+
+{% if decided %}
+<h2 class="h5 mt-4">Recently decided</h2>
+<div class="table-responsive">
+  <table class="table align-middle bg-white border">
+    <thead class="table-light"><tr><th>Date and lecture</th><th>Leave</th><th>From</th><th>To</th><th>Outcome</th></tr></thead>
+    <tbody>
+    {% for t in decided %}
+      <tr>
+        <td>{{ t.workload.date|date:"D, d M Y" }}<div class="small text-muted">{{ t.workload.slot_text }}</div></td>
+        <td><a href="{% url 'leave_detail' t.workload.leave_day.leave_id %}">#{{ t.workload.leave_day.leave_id }}</a></td>
+        <td>{{ t.workload.assigned_staff.user.get_full_name|default:t.workload.assigned_staff.user.get_username }}</td>
+        <td>{{ t.proposed_assignee.user.get_full_name|default:t.proposed_assignee.user.get_username }}</td>
+        <td>{% if t.status == "APPROVED" %}<span class="badge text-bg-success">Approved</span>{% elif t.status == "REJECTED" %}<span class="badge text-bg-danger">Rejected</span>{% else %}<span class="badge text-bg-secondary">{{ t.get_status_display }}</span>{% endif %}
+          {% if t.decision_remarks %}<div class="small text-muted">“{{ t.decision_remarks }}”</div>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}

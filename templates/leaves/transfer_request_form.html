@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Request a transfer | VSCLMS{% endblock %}
+{% block content %}
+<h1 class="h4 mb-3">Request a transfer</h1>
+{% if errors.form %}<div class="alert alert-danger" role="alert">{{ errors.form }}</div>{% endif %}
+<div class="card card-body mb-3" style="max-width: 640px">
+  <dl class="row mb-0">
+    <dt class="col-sm-4">Covering for</dt><dd class="col-sm-8">{{ leave.applicant.user.get_full_name|default:leave.applicant.user.get_username }}, {{ leave.applicant.department.name }}</dd>
+    <dt class="col-sm-4">Date</dt><dd class="col-sm-8">{{ row.date|date:"D, d M Y" }}</dd>
+    <dt class="col-sm-4">Lecture</dt><dd class="col-sm-8">{{ row.slot_text }}</dd>
+    <dt class="col-sm-4">Leave</dt><dd class="col-sm-8"><a href="{% url 'leave_detail' leave.pk %}">#{{ leave.pk }}</a></dd>
+  </dl>
+</div>
+<p class="text-muted" style="max-width: 640px">You accepted this cover, so it can't be rejected or cancelled. If you can't take it, ask for it to be transferred. The head of department decides, then the colleague you choose has to accept. Until then the cover stays with you.</p>
+<form method="post" novalidate class="card card-body" style="max-width: 640px">
+  {% csrf_token %}
+  <div class="mb-3">
+    <label class="form-label" for="id_assignee">New colleague <span class="text-danger" aria-hidden="true">*</span></label>
+    <select id="id_assignee" name="assignee" class="form-select{% if errors.assignee %} is-invalid{% endif %}">
+      <option value="">Choose a colleague</option>
+      {% for pk, name, reason in options %}
+      <option value="{{ pk }}"{% if reason %} disabled{% endif %}{% if pk|stringformat:"s" == values.assignee|stringformat:"s" %} selected{% endif %}>{{ name }}{% if reason %} ({{ reason }}){% endif %}</option>
+      {% endfor %}
+    </select>
+    {% if errors.assignee %}<div class="invalid-feedback">{{ errors.assignee }}</div>{% endif %}
+    <div class="form-text">Only people from the applicant's department who are free at that time can be chosen.</div>
+  </div>
+  {% include "partials/field.html" with name="reason" label="Reason" maxlength=300 required=True multiline=True %}
+  <div>
+    <button class="btn btn-primary" type="submit">Send request</button>
+    <a class="btn btn-link" href="{% url 'workload_inbox' %}">Cancel</a>
+  </div>
+</form>
+{% endblock %}
