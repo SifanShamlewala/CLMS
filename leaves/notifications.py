@@ -128,17 +128,21 @@ def review_needed(leave, actor=None):
     )
 
 
-def cover_requested(leave, assignee, dates, actor):
+def cover_requested(leave, assignee, dates, actor, detail=""):
+    text = f"{_name(leave.applicant)} asked you to cover {_dates(dates)} (leave #{leave.pk})."
+    if detail:
+        text += f" Lectures: {detail}."
     return notify(
-        [assignee], Kind.COVER_REQUESTED, "You were asked to cover work",
-        f"{_name(leave.applicant)} asked you to cover {_dates(dates)} (leave #{leave.pk}).",
+        [assignee], Kind.COVER_REQUESTED, "You were asked to cover work", text,
         actor=actor, leave=leave, url=reverse("workload_inbox"),
     )
 
 
 def cover_answered(leave, row, accepted, remarks, actor):
     answer = "accepted" if accepted else "rejected"
-    text = f"{_name(row.assigned_staff)} {answer} cover for {_day(row.date)} (leave #{leave.pk})."
+    text = f"{_name(row.assigned_staff)} {answer} cover for {_day(row.date)}"
+    text += f" ({row.slot_text})" if row.lecture_label else ""
+    text += f" (leave #{leave.pk})."
     if not accepted:
         text += " Because of this, your leave was rejected."
     if remarks:
@@ -162,7 +166,7 @@ def cover_closed(grouped, reason, actor):
     return sent
 
 
-def cover_transferred(leave, moves, assignee, reason, actor):
+def cover_transferred(leave, moves, assignee, reason, actor, tell_previous=True):
     """Tell the new colleague, each colleague who was replaced, and the person on leave.
 
     ``moves`` is a list of (old request, new request).
@@ -177,7 +181,7 @@ def cover_transferred(leave, moves, assignee, reason, actor):
     grouped = {}
     for old, new in moves:
         grouped.setdefault(old.assigned_staff, []).append(new.date)
-    for previous, previous_dates in grouped.items():
+    for previous, previous_dates in (grouped.items() if tell_previous else []):
         sent += notify(
             [previous], Kind.COVER_CLOSED, "Your cover was handed over",
             f"Your cover for {_name(leave.applicant)} on {_dates(previous_dates)} (leave #{leave.pk}) "
@@ -202,6 +206,11 @@ def handover_rejected(leave, row, remarks, actor):
         f"{_name(row.assigned_staff)} rejected the hand-over of cover for {_day(row.date)} (leave #{leave.pk}). "
         f"That date has no cover now and needs to be handed to someone else. Remarks: {remarks}"
     )
+    if leave.status != Status.APPROVED:
+        text = (
+            f"{_name(row.assigned_staff)} rejected the hand-over of cover for {_day(row.date)} (leave #{leave.pk}). "
+            f"The leave is back at the workload stage until that lecture has a colleague. Remarks: {remarks}"
+        )
     return notify(recipients, Kind.COVER_ANSWERED, "Hand-over rejected", text, actor=actor, leave=leave)
 
 
@@ -251,3 +260,62 @@ def holiday_adjusted(leave, holiday, outcome, actor):
         "flagged": "Your leave was already approved, so your balance was not changed.",
     }[outcome]
     return notify([leave.applicant], Kind.HOLIDAY_ADJUSTED, "A holiday affects your leave", text, actor=actor, leave=leave)
+
+
+# ------------------------------------------------------------ transfer requests
+def transfer_approvers(leave):
+    """Who is asked to decide a transfer request: the applicant's head, or the Principal."""
+    applicant = leave.applicant
+    head = applicant.department.hod
+    if applicant.role != Role.HOD and head is not None and head.is_active:
+        return [head]
+    return list(StaffProfile.objects.filter(role=Role.PRINCIPAL, is_active=True).select_related("user"))
+
+
+def transfer_requested(leave, request, actor):
+    """Tell the people who can decide, the colleague proposed, and the person on leave."""
+    row = request.workload
+    what = f"{_day(row.date)}" + (f", {row.slot_text}" if row.lecture_label else "")
+    sent = notify(
+        transfer_approvers(leave), Kind.TRANSFER_REQUESTED, "A cover transfer needs your decision",
+        f"{_name(row.assigned_staff)} asks to hand over cover for {_name(leave.applicant)} on {what} "
+        f"(leave #{leave.pk}) to {_name(request.proposed_assignee)}. Reason: {request.reason}",
+        actor=actor, leave=leave, url=reverse("transfer_queue"),
+    )
+    sent += notify(
+        [request.proposed_assignee], Kind.TRANSFER_REQUESTED, "You were proposed to take over cover",
+        f"{_name(row.assigned_staff)} proposed that you take over cover for {_name(leave.applicant)} on {what} "
+        f"(leave #{leave.pk}). It needs approval first; you will be asked to accept after that.",
+        actor=actor, leave=leave, url=reverse("workload_inbox"),
+    )
+    sent += notify(
+        [leave.applicant], Kind.TRANSFER_REQUESTED, "A colleague asked to transfer your cover",
+        f"{_name(row.assigned_staff)} asked to hand over cover for {what} (leave #{leave.pk}) to "
+        f"{_name(request.proposed_assignee)}. Until it is decided, nothing changes.",
+        actor=actor, leave=leave,
+    )
+    return sent
+
+
+def transfer_decided(leave, request, approved, remarks, actor):
+    row = request.workload
+    what = f"{_day(row.date)}" + (f", {row.slot_text}" if row.lecture_label else "")
+    answer = "approved" if approved else "rejected"
+    text = f"Your request to hand over cover for {_name(leave.applicant)} on {what} (leave #{leave.pk}) was {answer}."
+    if approved:
+        text += f" {_name(request.proposed_assignee)} now has to accept it; until then the duty is theirs to answer."
+    else:
+        text += " You keep the cover."
+    if remarks:
+        text += f" Remarks: {remarks}"
+    sent = notify(
+        [request.requested_by], Kind.TRANSFER_DECIDED, f"Your transfer request was {answer}", text,
+        actor=actor, leave=leave, url=reverse("workload_inbox"),
+    )
+    if not approved:
+        sent += notify(
+            [request.proposed_assignee], Kind.TRANSFER_DECIDED, "A transfer request was rejected",
+            f"The request to hand cover for {_name(leave.applicant)} on {what} (leave #{leave.pk}) to you was rejected.",
+            actor=actor, leave=leave, url=reverse("workload_inbox"),
+        )
+    return sent

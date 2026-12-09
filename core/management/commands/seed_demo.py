@@ -28,7 +28,7 @@ from django.db import transaction
 
 from academics.models import AcademicYear, Holiday, LeaveType
 from accounts.models import Department, Designation, StaffProfile
-from leaves.models import StaffLeaveBalance
+from leaves.models import Lecture, StaffLeaveBalance
 
 User = get_user_model()
 Role = StaffProfile.Role
@@ -58,6 +58,42 @@ PEOPLE = [
 ]
 
 
+# Weekly timetable for the demo staff (changes request 4A). It repeats every week. Each person teaches
+# three of the six periods on Monday to Friday, rotating by person so there are always colleagues who
+# are free; Saturday has two morning periods; one afternoon a week is a three-period lab.
+PERIODS = [
+    ("09:00", "10:00"), ("10:00", "11:00"), ("11:15", "12:15"), ("12:15", "13:15"), ("14:00", "15:00"), ("15:00", "16:00"),
+]
+LAB = ("14:00", "17:00")
+SUBJECTS = {
+    "Demo Computer Science": ["Programming", "Data Structures", "Databases", "Networks"],
+    "Demo Mathematics": ["Calculus", "Algebra", "Statistics", "Discrete Maths"],
+}
+CLASSES = ["FY", "SY", "TY"]
+
+
+def demo_timetable(index, department):
+    """``[(weekday, start, end, subject, class)]`` for the demo person number ``index`` (deterministic)."""
+    subjects = SUBJECTS.get(department, ["Lecture"])
+    lab_day = index % 5
+    rows = []
+    for weekday in range(5):
+        chosen = sorted({(index + weekday + step) % len(PERIODS) for step in (0, 2, 3)})
+        for number in chosen:
+            start, end = PERIODS[number]
+            if weekday == lab_day and start >= "14:00":
+                continue  # the lab takes the afternoon
+            subject = subjects[(index + weekday + number) % len(subjects)]
+            rows.append((weekday, start, end, subject, CLASSES[(index + number) % len(CLASSES)]))
+        if weekday == lab_day:
+            rows.append((weekday, *LAB, f"{subjects[index % len(subjects)]} Lab", CLASSES[index % len(CLASSES)]))
+    saturday = sorted({index % 4, (index + 2) % 4})
+    for number in saturday:
+        start, end = PERIODS[number]
+        rows.append((5, start, end, subjects[(index + number) % len(subjects)], CLASSES[number % len(CLASSES)]))
+    return rows
+
+
 class Command(BaseCommand):
     help = "Create demo departments, staff, a year, holidays and balances (DEBUG only)."
 
@@ -69,7 +105,7 @@ class Command(BaseCommand):
             raise CommandError("seed_demo only runs when DEBUG is on. It never runs in production.")
         password = self._password(options.get("password"))
         with transaction.atomic():
-            self.created = {"year": 0, "department": 0, "staff": 0, "holiday": 0, "balance": 0}
+            self.created = {"year": 0, "department": 0, "staff": 0, "holiday": 0, "balance": 0, "lecture": 0}
             self.notes = []
             year = self._year()
             departments = self._departments()
@@ -78,6 +114,7 @@ class Command(BaseCommand):
             self._holidays(year)
             for person in PEOPLE:
                 self._person(person, password, year, departments, designations, leave_types)
+            self._timetables()
         self._report()
 
     # ------------------------------------------------------------------ helpers
@@ -164,6 +201,22 @@ class Command(BaseCommand):
                 defaults={"total": Decimal(total)},
             )
             self.created["balance"] += created
+
+    def _timetables(self):
+        """Weekly lectures for the demo staff who teach (not the Principal). Idempotent: a lecture that
+        exists is never changed, so an administrator's edits survive a second run."""
+        import datetime
+        teaching = [p for p in PEOPLE if p[3] != Role.PRINCIPAL]
+        for index, (username, *_rest) in enumerate(teaching):
+            profile = StaffProfile.objects.filter(user__username=username).select_related("department").first()
+            if profile is None:
+                continue
+            for weekday, start, end, subject, class_name in demo_timetable(index, profile.department.name):
+                _, created = Lecture.objects.get_or_create(
+                    staff=profile, weekday=weekday, start_time=datetime.time.fromisoformat(start),
+                    defaults={"end_time": datetime.time.fromisoformat(end), "subject": subject, "class_name": class_name},
+                )
+                self.created["lecture"] += created
 
     def _report(self):
         made = ", ".join(f"{count} {label}" for label, count in self.created.items() if count) or "nothing new"

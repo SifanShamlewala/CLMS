@@ -97,10 +97,12 @@ class HandoverPanelTests(TransferTestCase):
         for person in (self.chitra, self.ben):
             self.assertNotIn("Hand cover over", self.page(person), person)
 
-    def test_the_form_lists_every_colleague_who_can_take_over(self):
+    def test_the_form_lists_the_colleagues_of_the_applicants_department_who_can_take_over(self):
+        # Changes request, answer 4: cover comes from the applicant's own department only. Dev is in
+        # Mathematics, so he is not offered for Chitra's Physics leave.
         page = self.page(self.hod)
         self.assertIn("Asha", page)
-        self.assertIn("Dev", page)
+        self.assertNotIn(">Dev (", page)
         self.assertNotIn(">Chitra (", page)  # the person on leave cannot cover their own work
 
     def test_it_is_not_shown_when_nothing_can_be_handed_over(self):

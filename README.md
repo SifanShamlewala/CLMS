@@ -142,6 +142,13 @@ APPROVED  --Principal reverses future days--> those days REVERSED (paid part res
 | `/audit/` | Audit trail (administrator only) |
 | `/setup/...` | Years, holidays, departments, designations, leave types, staff, balances, policy |
 
+### Timetable, cover table and transfers
+
+* **Timetable** (administrator, Setup > Timetable): weekly lectures per person, Monday to Saturday, a lab is one lecture with a longer time. Add by form, import or download CSV (`employee_id, weekday, start_time, end_time, subject, class_name`). The demo seed adds a timetable for the demo staff.
+* **Cover table**: after applying, the leave page lists every lecture on the leave dates (date, lecture time, colleague dropdown). Only free colleagues from your own department can be chosen. The leave goes to review only when every lecture has an accepted colleague. A person with no timetable keeps the whole-date cover.
+* **Locking**: accepted cover can't be rejected or cancelled by the colleague or the applicant; cover on an approved leave is locked. Both rules are enforced in the services, not only on the screens.
+* **Transfer requests**: the covering colleague asks (inbox > Request transfer) for today or a later lecture; the applicant's head, the Principal or the administrator decides (Transfer requests in the sidebar); the new colleague then accepts.
+
 ## 7. Reports
 
 Five reports at `/reports/`, each with filters and a CSV download:

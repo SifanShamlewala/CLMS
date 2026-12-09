@@ -24,7 +24,7 @@ from .models import LeaveApplication, LeaveDay, StaffLeaveBalance
 from . import notifications
 from .final_approval import finalize_approval
 from .workflow import initial_status
-from .workload import cover_clash_dates
+from .workload import advance_if_complete, cover_clash_dates
 
 logger = logging.getLogger("vsclms.leave")
 
@@ -339,8 +339,15 @@ def submit_application(*, user, data):
                 # Decision D12: runs the same final approval as any other leave, so the
                 # balance is deducted and the approval is logged, or none of it is saved.
                 finalize_approval(application, actor=user, auto=True)
+            # A person whose timetable has no lecture on these dates has nothing to cover, so the leave
+            # goes straight on to review (changes request 4A, answer 3).
+            advanced = (
+                application.requires_workload and application.status == Status.WORKLOAD_PENDING
+                and advance_if_complete(application, actor=user)
+            )
             # Tell whoever must act next (the head, or the Principal), if anyone must.
-            notifications.review_needed(application, actor=user)
+            if not advanced:
+                notifications.review_needed(application, actor=user)
     except IntegrityError:  # someone else's request got the same dates first
         raise DomainError({
             "form": "Another application for these dates was just saved. Check My leaves, then try again."

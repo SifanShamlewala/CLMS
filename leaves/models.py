@@ -177,6 +177,49 @@ class LeaveDay(models.Model):
         return f"{self.staff} {self.date} {self.day_part}"
 
 
+class Lecture(models.Model):
+    """One lecture slot in a person's weekly timetable (changes request 4A, decision D65).
+
+    The timetable repeats every week. A lab that runs over several periods is one lecture with a
+    longer time range. Sunday is not a working day, so weekdays run from Monday (0) to Saturday (5).
+    """
+
+    WEEKDAYS = [
+        (0, "Monday"), (1, "Tuesday"), (2, "Wednesday"), (3, "Thursday"), (4, "Friday"), (5, "Saturday"),
+    ]
+
+    staff = models.ForeignKey("accounts.StaffProfile", on_delete=models.PROTECT, related_name="lectures")
+    weekday = models.PositiveSmallIntegerField(choices=WEEKDAYS)
+    start_time = models.TimeField()
+    end_time = models.TimeField()
+    subject = models.CharField(max_length=80)
+    class_name = models.CharField(max_length=60, blank=True)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["weekday", "start_time", "id"]
+        constraints = [
+            models.CheckConstraint(condition=Q(start_time__lt=F("end_time")), name="lecture_start_before_end"),
+            models.CheckConstraint(condition=Q(weekday__gte=0, weekday__lte=5), name="lecture_weekday_mon_to_sat"),
+            models.UniqueConstraint(fields=["staff", "weekday", "start_time"], name="lecture_one_per_start"),
+        ]
+        indexes = [models.Index(fields=["staff", "weekday", "is_active"])]
+
+    @property
+    def label(self):
+        """The text kept on a cover row, so history survives a later timetable change."""
+        return f"{self.subject} ({self.class_name})" if self.class_name else self.subject
+
+    @property
+    def time_text(self):
+        return f"{self.start_time:%H:%M} to {self.end_time:%H:%M}"
+
+    def __str__(self):
+        return f"{self.staff} {self.get_weekday_display()} {self.time_text} {self.subject}"
+
+
 class LeaveWorkload(models.Model):
     """One colleague covering one date of a leave (spec section 9, Day 7).
 
@@ -209,6 +252,13 @@ class LeaveWorkload(models.Model):
     decided_at = models.DateTimeField(null=True, blank=True)
     is_deleted = models.BooleanField(default=False)
     deleted_at = models.DateTimeField(null=True, blank=True)
+    # Changes request 4A: the lecture this row covers. Empty means the whole day (the original
+    # behaviour, kept for people without a timetable). The label and times are copied so the
+    # history stays readable after the timetable changes.
+    lecture = models.ForeignKey(Lecture, on_delete=models.SET_NULL, null=True, blank=True, related_name="workloads")
+    lecture_label = models.CharField(max_length=140, blank=True)
+    start_time = models.TimeField(null=True, blank=True)
+    end_time = models.TimeField(null=True, blank=True)
 
     class Meta:
         constraints = [
@@ -216,8 +266,14 @@ class LeaveWorkload(models.Model):
             # PENDING and ACCEPTED rows that are not removed count as active.
             models.UniqueConstraint(
                 fields=["leave_day", "assigned_staff"],
-                condition=Q(status__in=["PENDING", "ACCEPTED"], is_deleted=False),
+                condition=Q(status__in=["PENDING", "ACCEPTED"], is_deleted=False, lecture__isnull=True),
                 name="workload_one_active_per_person_day",
+            ),
+            # With a timetable: one person per lecture, and a person once per lecture.
+            models.UniqueConstraint(
+                fields=["leave_day", "lecture"],
+                condition=Q(status__in=["PENDING", "ACCEPTED"], is_deleted=False, lecture__isnull=False),
+                name="workload_one_active_per_lecture",
             ),
         ]
         indexes = [
@@ -225,8 +281,59 @@ class LeaveWorkload(models.Model):
             models.Index(fields=["leave_day", "status"]),
         ]
 
+    @property
+    def slot_text(self):
+        """"Whole day", or the lecture with its time, for pages and emails."""
+        if self.lecture_label or self.start_time:
+            time = f"{self.start_time:%H:%M} to {self.end_time:%H:%M}" if self.start_time else ""
+            return f"{self.lecture_label} {time}".strip()
+        return "Whole day"
+
     def __str__(self):
         return f"{self.assigned_staff} covers {self.date} ({self.status})"
+
+
+class WorkloadTransferRequest(models.Model):
+    """A covering colleague asks to hand an accepted duty to someone else (changes request 4B).
+
+    The cover row stays ACCEPTED, and frozen, while the request is PENDING. An authority approves or
+    rejects it; approval runs the normal transfer, and the new colleague then has to accept.
+    """
+
+    class Status(models.TextChoices):
+        PENDING = "PENDING", "Waiting for a decision"
+        APPROVED = "APPROVED", "Approved"
+        REJECTED = "REJECTED", "Rejected"
+        CANCELLED = "CANCELLED", "Cancelled"
+
+    workload = models.ForeignKey(LeaveWorkload, on_delete=models.PROTECT, related_name="transfer_requests")
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="transfer_requests_made"
+    )
+    proposed_assignee = models.ForeignKey(
+        "accounts.StaffProfile", on_delete=models.PROTECT, related_name="transfer_requests_received"
+    )
+    reason = models.CharField(max_length=300)
+    status = models.CharField(max_length=10, choices=Status, default=Status.PENDING)
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="transfer_requests_decided",
+    )
+    decided_at = models.DateTimeField(null=True, blank=True)
+    decision_remarks = models.CharField(max_length=300, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["workload"], condition=Q(status="PENDING"), name="transfer_one_pending_per_workload"
+            ),
+        ]
+        indexes = [models.Index(fields=["status", "created_at"])]
+
+    def __str__(self):
+        return f"Transfer of workload {self.workload_id} to {self.proposed_assignee_id} ({self.status})"
 
 
 class AppendOnlyQuerySet(models.QuerySet):
@@ -307,6 +414,14 @@ class LeaveApprovalLog(AppendOnlyModel):
         PASSWORD_CHANGED = "PASSWORD_CHANGED"
         PASSWORD_RESET = "PASSWORD_RESET"
         STAFF_IMPORTED = "STAFF_IMPORTED"
+        # Changes request 4: timetable and transfer requests.
+        LECTURE_CREATED = "LECTURE_CREATED"
+        LECTURE_UPDATED = "LECTURE_UPDATED"
+        TIMETABLE_IMPORTED = "TIMETABLE_IMPORTED"
+        WORKLOAD_TRANSFER_REQUESTED = "WORKLOAD_TRANSFER_REQUESTED"
+        WORKLOAD_TRANSFER_APPROVED = "WORKLOAD_TRANSFER_APPROVED"
+        WORKLOAD_TRANSFER_REJECTED = "WORKLOAD_TRANSFER_REJECTED"
+        WORKLOAD_TRANSFER_CANCELLED = "WORKLOAD_TRANSFER_CANCELLED"
 
     # Empty for setup events (holidays, staff, policy ...) that belong to no leave.
     leave = models.ForeignKey(
@@ -400,6 +515,8 @@ class Notification(models.Model):
         LEAVE_CANCELLED = "LEAVE_CANCELLED", "Leave cancelled"
         DAYS_REVERSED = "DAYS_REVERSED", "Days reversed"
         HOLIDAY_ADJUSTED = "HOLIDAY_ADJUSTED", "Holiday adjustment"
+        TRANSFER_REQUESTED = "TRANSFER_REQUESTED", "Transfer requested"
+        TRANSFER_DECIDED = "TRANSFER_DECIDED", "Transfer decided"
 
     class EmailStatus(models.TextChoices):
         PENDING = "PENDING", "Waiting to send"

@@ -9,6 +9,13 @@ Rules (decisions D11, D13, D19):
 * Any rejection rejects the whole leave; the other open requests are cancelled, kept as history.
 * Every change locks the leave row first, so an accept, a withdrawal and a new assignment
   for the same leave happen one at a time.
+
+Changes request 4 (see ``timetable.py``): when the applicant has a timetable, cover is arranged per
+lecture from one table, and "every date has a colleague" becomes "every lecture has exactly one
+colleague". Accepted cover can never be rejected or withdrawn, and cover on an approved leave is
+locked; both are enforced here, in the services, whatever the screen shows (``is_locked``). The only
+ways to change accepted cover are a transfer (see ``transfer.py`` and ``transfer_requests.py``) and
+the Principal reversing the day itself (decision D72).
 """
 import logging
 from collections import defaultdict
@@ -26,8 +33,8 @@ from core.validation import (
     CONFLICT_MESSAGE, DomainError, optional_text, parse_choice, parse_date, required_text, validate,
 )
 
-from .models import LeaveApplication, LeaveDay, LeaveWorkload
-from . import notifications
+from .models import LeaveApplication, LeaveDay, LeaveWorkload, WorkloadTransferRequest
+from . import notifications, timetable
 from .workflow import stage_after_workload
 
 logger = logging.getLogger("vsclms.leave")
@@ -106,31 +113,74 @@ def eligible_assignees(applicant, target_dates):
     )
 
 
+def slot_statuses(leave):
+    """``([(slot, [statuses of its live cover rows])], by_lecture)`` for a leave (see timetable.py)."""
+    slots, by_lecture = timetable.required_slots(leave)
+    by_key = defaultdict(list)
+    rows = active_workloads().filter(leave_day_id__in={s.day.pk for s in slots})
+    for day_id, lecture_id, status in rows.values_list("leave_day_id", "lecture_id", "status"):
+        by_key[(day_id, lecture_id)].append(status)
+    return [
+        (slot, by_key.get((slot.day.pk, slot.lecture.pk if slot.lecture else None), [])) for slot in slots
+    ], by_lecture
+
+
+def _covered(statuses):
+    return bool(statuses) and all(s == WStatus.ACCEPTED for s in statuses)
+
+
 def workload_complete(leave):
-    """Decision D11: every date that needs cover has an active assignment, all accepted."""
-    required = list(
-        leave.days.filter(workload_required=True, is_counted=True).values_list("pk", flat=True)
-    )
-    if not required:
-        return False  # nothing to prove cover for; never advance on no evidence
-    by_day = defaultdict(list)
-    rows = active_workloads().filter(leave_day_id__in=required).values_list("leave_day_id", "status")
-    for day_id, status in rows:
-        by_day[day_id].append(status)
-    return all(by_day[day] and all(s == WStatus.ACCEPTED for s in by_day[day]) for day in required)
+    """Decision D11, per lecture: every lecture that needs cover has a live assignment, all accepted.
+
+    A person with a timetable who has no lecture on any leave date has nothing to cover, so the stage
+    is complete. Without a timetable the rule is the original one, per date.
+    """
+    states, by_lecture = slot_statuses(leave)
+    if not states:
+        # Nothing to prove cover for. Only a real timetable with no lecture on those dates counts as
+        # "nothing to cover"; never advance on missing evidence.
+        return by_lecture and leave.live_days().filter(workload_required=True, is_counted=True).exists()
+    return all(_covered(statuses) for _, statuses in states)
 
 
 def cover_summary(leave):
-    """(dates needing cover, dates fully covered and accepted) for the detail page."""
-    required = list(
-        leave.days.filter(workload_required=True, is_counted=True).values_list("pk", flat=True)
-    )
-    by_day = defaultdict(list)
-    rows = active_workloads().filter(leave_day_id__in=required).values_list("leave_day_id", "status")
-    for day_id, status in rows:
-        by_day[day_id].append(status)
-    covered = sum(1 for d in required if by_day[d] and all(s == WStatus.ACCEPTED for s in by_day[d]))
-    return len(required), covered
+    """(slots needing cover, slots fully covered and accepted) for the detail page."""
+    states, _ = slot_statuses(leave)
+    return len(states), sum(1 for _, statuses in states if _covered(statuses))
+
+
+# --------------------------------------------------------------------- the lock
+ACCEPTED_LOCK = (
+    "You have already answered this request. Accepted cover can't be rejected or cancelled; "
+    "ask for a transfer instead."
+)
+APPROVED_LOCK = "This leave is approved, so its cover is locked. Cover can only change through a transfer."
+TRANSFER_LOCK = "A transfer request is waiting for this cover, so it can't be changed until it is decided."
+
+
+def has_pending_transfer(row):
+    return WorkloadTransferRequest.objects.filter(workload=row, status=WorkloadTransferRequest.Status.PENDING).exists()
+
+
+def lock_message(row, leave):
+    """Why live cover can't be withdrawn, rejected or re-assigned, or None when it still can.
+
+    The one rule behind every write path (changes request 4B and 4C): accepted cover is locked, cover on
+    an approved leave is locked, and cover with a transfer request waiting is frozen.
+    """
+    if row.is_deleted or row.status not in ACTIVE:
+        return None
+    if row.status == WStatus.ACCEPTED:
+        return ACCEPTED_LOCK
+    if leave.status == Status.APPROVED and not leave.is_deleted:
+        return APPROVED_LOCK
+    if has_pending_transfer(row):
+        return TRANSFER_LOCK
+    return None
+
+
+def is_locked(row, leave=None):
+    return lock_message(row, leave or row.leave_day.leave) is not None
 
 
 def lock_leave(leave_id):
@@ -144,7 +194,8 @@ def _advance_if_complete(leave, actor=None):
     leave.status = stage_after_workload(leave.applicant.role, PolicyConfig.get())
     leave.save(update_fields=["status", "updated_at"])
     audit.record(
-        "LEAVE_UPDATED", actor=actor, leave=leave, remarks="All cover is in place",
+        "LEAVE_UPDATED", actor=actor, leave=leave,
+        remarks="All cover is in place" if timetable.required_slots(leave)[0] else "No lecture needs cover",
         before={"status": Status.WORKLOAD_PENDING}, after={"status": leave.status},
     )
     notifications.review_needed(leave, actor=actor)
@@ -173,6 +224,8 @@ def assign_workload(*, application, data, actor):
             if leave.applicant_id != profile.pk:
                 raise PermissionDenied  # only the applicant arranges cover
             _check_open(leave)
+            if timetable.required_slots(leave)[1]:
+                raise DomainError({"form": "Choose colleagues for each lecture in the table instead."})
             required = {
                 d.date: d for d in leave.days.filter(workload_required=True, is_counted=True)
             }
@@ -198,6 +251,76 @@ def assign_workload(*, application, data, actor):
             )
             notifications.cover_requested(leave, assignee, dates, actor)
     except IntegrityError:  # a duplicate slipped past the check at the same moment
+        raise DomainError({"form": CONFLICT_MESSAGE}) from None
+    return leave
+
+
+def assign_cover(*, application, data, actor):
+    """Save the cover table: one colleague for each chosen lecture. All chosen rows are saved, or none.
+
+    ``data`` holds one ``cover_<day id>_<lecture id>`` value per lecture (the colleague's id; blank means
+    "not chosen yet"). Colleagues must be from the applicant's own department and free at that time;
+    the checks are the same ones the dropdown shows (``timetable.Availability``). Returns the leave.
+    """
+    require_role(actor, *ANY_ROLE)
+    profile = get_profile(actor)
+    try:
+        with transaction.atomic():
+            leave = lock_leave(application.pk)
+            if leave.applicant_id != profile.pk:
+                raise PermissionDenied  # only the applicant arranges cover
+            _check_open(leave)
+            slots, by_lecture = timetable.required_slots(leave)
+            if not by_lecture:
+                raise DomainError({"form": "This leave has no lectures; use the cover form for whole days."})
+            by_key = {slot.key: slot for slot in slots}
+            posted = {k: (data.get(k) or "").strip() for k in list(data.keys()) if k.startswith("cover_")}
+            unknown = [k for k in posted if k[len("cover_"):] not in by_key]
+            if unknown:
+                raise DomainError({"form": "Choose colleagues only for the lectures in the table."})
+            picks = [(by_key[k[len("cover_"):]], v) for k, v in posted.items() if v]
+            if not picks:
+                raise DomainError({"form": "Choose a colleague for at least one lecture."})
+            colleagues = {p.pk: p for p in timetable.colleagues_of(profile)}
+            free = timetable.Availability(colleagues.values(), {slot.date for slot, _ in picks})
+            errors, chosen = {}, []
+            for slot, value in picks:
+                field = f"cover_{slot.key}"
+                person = colleagues.get(int(value)) if value.isdigit() else None
+                if timetable.active_cover(slot).exists():
+                    errors[field] = "This lecture already has a colleague."
+                elif person is None:
+                    errors[field] = "Choose a colleague from your own department."
+                elif (reason := free.reason(person, slot)):
+                    errors[field] = f"{person_name(person)} {reason}."
+                else:
+                    chosen.append((slot, person))
+            if errors:
+                raise DomainError(errors)
+            LeaveWorkload.objects.bulk_create([
+                LeaveWorkload(
+                    leave_day=slot.day, assigned_staff=person, date=slot.date, status=WStatus.PENDING,
+                    assigned_by=actor, lecture=slot.lecture, lecture_label=slot.lecture.label,
+                    start_time=slot.start, end_time=slot.end,
+                )
+                for slot, person in chosen
+            ])
+            grouped = {}
+            for slot, person in chosen:
+                grouped.setdefault(person, []).append(slot)
+            for person, person_slots in grouped.items():
+                audit.record(
+                    "WORKLOAD_ASSIGNED", actor=actor, leave=leave,
+                    after={
+                        "assignee": person_name(person), "dates": sorted({s.date for s in person_slots}),
+                        "lectures": [f"{s.date:%Y-%m-%d} {s.text}" for s in person_slots],
+                    },
+                )
+                notifications.cover_requested(
+                    leave, person, [s.date for s in person_slots], actor,
+                    detail="; ".join(f"{_fmt(s.date)} {s.text}" for s in person_slots[:6]),
+                )
+    except IntegrityError:  # another request took the same lecture at the same moment
         raise DomainError({"form": CONFLICT_MESSAGE}) from None
     return leave
 
@@ -244,8 +367,15 @@ def remove_workload(*, workload, actor):
         row = LeaveWorkload.objects.select_for_update().get(pk=workload.pk)
         if leave.applicant_id != profile.pk:
             raise PermissionDenied
+        if row.is_deleted:
+            raise DomainError({"form": "Only a request that hasn't been answered yet can be withdrawn."})
+        locked = lock_message(row, leave)
+        if locked:
+            if row.status == WStatus.ACCEPTED:
+                locked = "Only a request that hasn't been answered yet can be withdrawn. " + locked
+            raise DomainError({"form": locked})
         _check_open(leave)
-        if row.is_deleted or row.status != WStatus.PENDING:
+        if row.status != WStatus.PENDING:
             raise DomainError({"form": "Only a request that hasn't been answered yet can be withdrawn."})
         row.is_deleted = True
         row.deleted_at = timezone.now()
@@ -275,6 +405,8 @@ def decide_workload(*, workload, decision, remarks, actor):
         cleaned = validate({
             "decision": lambda: parse_choice(decision, "decision", (ACCEPT, REJECT), "answer"),
         })
+        if row.status == WStatus.ACCEPTED and not row.is_deleted:
+            raise DomainError({"form": ACCEPTED_LOCK})
         if row.is_deleted or row.status != WStatus.PENDING:
             raise DomainError({"form": "This request was already answered or withdrawn."})
         handover = is_handover(row, leave)
@@ -290,9 +422,13 @@ def decide_workload(*, workload, decision, remarks, actor):
     return leave
 
 
+HANDOVER_STATUSES = (Status.WORKLOAD_PENDING, Status.HOD_PENDING, Status.PRINCIPAL_PENDING, Status.APPROVED)
+
+
 def is_handover(row, leave):
-    """A request made by handing cover over on an approved leave (decision D60)."""
-    return row.transferred_from_id is not None and leave.status == Status.APPROVED and not leave.is_deleted
+    """A request made by handing cover over (decision D60), on an approved leave or, since the
+    transfer requests of changes request 4B, on one that is still being arranged or reviewed."""
+    return row.transferred_from_id is not None and not leave.is_deleted and leave.status in HANDOVER_STATUSES
 
 
 def _reject_handover(row, leave, remarks, now):
@@ -306,7 +442,21 @@ def _reject_handover(row, leave, remarks, now):
         "WORKLOAD_REJECTED", actor=actor, leave=leave, remarks=text,
         before={"status": WStatus.PENDING, "date": row.date}, after={"status": WStatus.REJECTED, "handover": True},
     )
+    if leave.status in (Status.HOD_PENDING, Status.PRINCIPAL_PENDING):
+        # Cover is no longer complete, so the leave goes back to the workload stage until it is.
+        _back_to_workload_stage(leave, actor, "A handed-over lecture was turned down")
     notifications.handover_rejected(leave, row, text, actor)
+
+
+def _back_to_workload_stage(leave, actor, why):
+    """Review may only start (or go on) when all cover is arranged and accepted (changes request 4A)."""
+    before = leave.status
+    leave.status = Status.WORKLOAD_PENDING
+    leave.save(update_fields=["status", "updated_at"])
+    audit.record(
+        "LEAVE_UPDATED", actor=actor, leave=leave, remarks=why,
+        before={"status": before}, after={"status": leave.status},
+    )
 
 
 def _accept(row, leave, remarks, profile, now):
@@ -347,6 +497,13 @@ def close_active_cover(requests, now, actor, reason):
     if not rows:
         return 0
     LeaveWorkload.objects.filter(pk__in=[r.pk for r in rows]).update(status=WStatus.CANCELLED, decided_at=now)
+    # A transfer request for cover that no longer exists has nothing left to decide.
+    WorkloadTransferRequest.objects.filter(
+        workload_id__in=[r.pk for r in rows], status=WorkloadTransferRequest.Status.PENDING
+    ).update(
+        status=WorkloadTransferRequest.Status.CANCELLED, decided_at=now,
+        decision_remarks="The cover was closed before this was decided.",
+    )
     grouped = {}
     for row in rows:
         leave, dates = grouped.setdefault(row.assigned_staff, (row.leave_day.leave, []))

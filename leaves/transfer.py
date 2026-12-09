@@ -25,7 +25,8 @@ from core.permissions import get_profile, is_administrator
 from core.validation import CONFLICT_MESSAGE, DomainError, parse_date, required_text, validate
 
 from . import notifications
-from .models import LeaveApplication, LeaveDay, LeaveWorkload
+from .models import LeaveApplication, LeaveDay, LeaveWorkload, WorkloadTransferRequest
+from . import timetable
 from .workload import (
     _dates_text, _getlist, active_workloads, assignee_clash_dates, eligible_assignees, lock_leave, person_name,
 )
@@ -122,37 +123,49 @@ def transfer_workloads(*, application, data, actor):
                 raise DomainError({"workloads": "Choose only requests that belong to this leave."})
             _check_rows(rows, assignee, leave)
 
-            now = timezone.now()
-            moves = []
-            for row in rows:
-                new = LeaveWorkload.objects.create(
-                    leave_day=row.leave_day, assigned_staff=assignee, date=row.date, status=WStatus.PENDING,
-                    assigned_by=actor, transferred_from=row,
-                )
-                old_status = row.status
-                if row.status == WStatus.ACCEPTED:  # a rejected hand-over keeps its own status
-                    row.status = WStatus.TRANSFERRED
-                    row.save(update_fields=["status"])
-                moves.append((row, new))
-                audit.record(
-                    "WORKLOAD_TRANSFERRED", actor=actor, leave=leave, remarks=reason,
-                    before={"assignee": person_name(row.assigned_staff), "date": row.date, "status": old_status,
-                            "workload": row.pk},
-                    after={"assignee": person_name(assignee), "date": row.date, "status": WStatus.PENDING,
-                           "workload": new.pk, "transferred_from": row.pk},
-                )
+            moves = [(row, move_row(row, leave, assignee, actor, reason)) for row in rows]
             notifications.cover_transferred(leave, moves, assignee, reason, actor)
     except IntegrityError:  # a duplicate slipped past the check at the same moment
         raise DomainError({"form": CONFLICT_MESSAGE}) from None
     return [new for _, new in moves]
 
 
+def move_row(row, leave, assignee, actor, reason):
+    """Hand one cover row to ``assignee``: the old row becomes TRANSFERRED (a rejected hand-over keeps its
+    own status), a new PENDING row for the same lecture is linked to it, and the move is audited.
+    Used by the direct hand-over and by an approved transfer request, so both behave the same."""
+    old_status = row.status
+    if row.status == WStatus.ACCEPTED:  # retire the old row first: a lecture may have only one live colleague
+        row.status = WStatus.TRANSFERRED
+        row.save(update_fields=["status"])
+    new = LeaveWorkload.objects.create(
+        leave_day=row.leave_day, assigned_staff=assignee, date=row.date, status=WStatus.PENDING,
+        assigned_by=actor, transferred_from=row,
+        lecture=row.lecture, lecture_label=row.lecture_label, start_time=row.start_time, end_time=row.end_time,
+    )
+    before = {"assignee": person_name(row.assigned_staff), "date": row.date, "status": old_status, "workload": row.pk}
+    after = {"assignee": person_name(assignee), "date": row.date, "status": WStatus.PENDING,
+             "workload": new.pk, "transferred_from": row.pk}
+    if row.lecture_label:  # only per-lecture cover names the lecture; whole-day rows are logged as before
+        before["lecture"], after["lecture"] = row.slot_text, new.slot_text
+    audit.record("WORKLOAD_TRANSFERRED", actor=actor, leave=leave, remarks=reason, before=before, after=after)
+    return new
+
+
 def _check_rows(rows, assignee, leave):
     if assignee.pk == leave.applicant_id:
         raise DomainError({"assignee": "The person on leave can't cover their own work."})
     dates = [row.date for row in rows]
-    if len(set(dates)) != len(dates):
+    keys = [(row.date, row.lecture_id) for row in rows]
+    if len(set(keys)) != len(keys):
         raise DomainError({"workloads": "Choose each date only once; a colleague can't take a date twice."})
+    waiting = WorkloadTransferRequest.objects.filter(
+        workload__in=rows, status=WorkloadTransferRequest.Status.PENDING
+    ).select_related("workload")
+    for request in waiting:
+        raise DomainError({
+            "workloads": f"A transfer request is waiting for {request.workload.date:%a %d %b}; decide it first."
+        })
     for row in rows:
         if not is_source(row):
             raise DomainError({
@@ -163,8 +176,10 @@ def _check_rows(rows, assignee, leave):
         if row.leave_day.status != LeaveDay.Status.APPROVED or not row.leave_day.is_counted:
             raise DomainError({"workloads": f"{row.date:%a %d %b} is no longer part of the approved leave."})
     duplicates = set(
-        active_workloads().filter(assigned_staff=assignee, leave_day__in=[row.leave_day for row in rows])
-        .values_list("date", flat=True)
+        active_workloads().filter(
+            assigned_staff=assignee, lecture__isnull=True,
+            leave_day__in=[row.leave_day for row in rows if row.lecture_id is None],
+        ).values_list("date", flat=True)
     )
     if duplicates:
         raise DomainError({
@@ -175,6 +190,15 @@ def _check_rows(rows, assignee, leave):
         raise DomainError({
             "assignee": f"{person_name(assignee)} is on leave on {_dates_text(clashes)} and can't cover then."
         })
+    lecture_rows = [row for row in rows if row.lecture_id is not None]
+    if lecture_rows:
+        free = timetable.Availability([assignee], {row.date for row in lecture_rows})
+        for row in lecture_rows:
+            reason = free.reason(assignee, timetable.Slot(row.leave_day, row.lecture))
+            if reason:
+                raise DomainError({
+                    "assignee": f"{person_name(assignee)} {reason} on {row.date:%a %d %b} ({row.slot_text})."
+                })
 
 
 def assignee_options(leave, target_dates):

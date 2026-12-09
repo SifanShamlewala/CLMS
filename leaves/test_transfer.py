@@ -452,8 +452,14 @@ class AnsweringTests(TransferTestBase):
     def test_is_handover(self):
         self.assertTrue(workload.is_handover(self.new, self.chitra_leave))
         self.assertFalse(workload.is_handover(self.row(NEXT_TUE), self.chitra_leave))
-        self.chitra_leave.status = "WORKLOAD_PENDING"
-        self.assertFalse(workload.is_handover(self.new, self.chitra_leave))
+        # Since the transfer requests of changes request 4B a hand-over can also be answered while the leave
+        # is still being arranged or reviewed; a closed leave is never a hand-over.
+        for status in ("WORKLOAD_PENDING", "HOD_PENDING", "PRINCIPAL_PENDING"):
+            self.chitra_leave.status = status
+            self.assertTrue(workload.is_handover(self.new, self.chitra_leave), status)
+        for status in ("REJECTED", "CANCELLED"):
+            self.chitra_leave.status = status
+            self.assertFalse(workload.is_handover(self.new, self.chitra_leave), status)
 
 
 class TransferableRowsTests(TransferTestBase):

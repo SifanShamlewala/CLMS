@@ -14,10 +14,10 @@ from core.permissions import get_profile, role_required
 from core.validation import DomainError
 
 from . import applications
-from . import approvals, cancellation, editing, reversal, transfer, workload
+from . import approvals, cancellation, editing, reversal, timetable, transfer, workload
 from .access import can_see_balance_details, can_view_application
 from .applications import APPLICANT_ROLES, days_text
-from .models import LeaveApplication, LeaveDay, LeaveWorkload, StaffLeaveBalance
+from .models import LeaveApplication, LeaveDay, LeaveWorkload, StaffLeaveBalance, WorkloadTransferRequest
 from .workflow import next_step_text
 
 Role = StaffProfile.Role
@@ -184,7 +184,7 @@ def _detail_context(request, application, errors=None, values=None):
     sees_balance = can_see_balance_details(request.user, application)
     cover = None
     if application.requires_workload:
-        cover = _cover_context(application, days, is_owner, values or {}, request.user)
+        cover = _cover_context(application, days, is_owner, values or {}, request.user, errors or {})
     stage = approvals.stage_for(profile, application) if profile is not None else None
     return {
         "application": application,
@@ -223,7 +223,39 @@ def _reversal_context(profile, application):
     return {"days": reversal.reversible_days(application)}
 
 
-def _cover_context(application, days, is_owner, values, user=None):
+def _lecture_table(application, needed, by_day, can_arrange, values, errors):
+    """The cover table of changes request 4A: one row per lecture on each counted date, with a colleague
+    dropdown. ``None`` when the applicant has no timetable (the older per-date form is used then)."""
+    slots, by_lecture = timetable.required_slots(application)
+    if not by_lecture:
+        return None
+    options = timetable.slot_options(application.applicant, slots) if can_arrange and slots else {}
+    all_rows = [r for rows in by_day.values() for r in rows]
+    waiting = set(
+        WorkloadTransferRequest.objects.filter(
+            workload__in=[r.pk for r in all_rows], status=WorkloadTransferRequest.Status.PENDING
+        ).values_list("workload_id", flat=True)
+    ) if all_rows else set()
+    rows = []
+    for slot in slots:
+        for_slot = [r for r in by_day.get(slot.day.pk, []) if r.lecture_id == slot.lecture.pk]
+        active = next((r for r in for_slot if r.status in workload.ACTIVE), None)
+        field = f"cover_{slot.key}"
+        rows.append({
+            "slot": slot, "active": active, "transfer_waiting": active is not None and active.pk in waiting,
+            "history": [r for r in for_slot if r is not active], "field": field,
+            "options": options.get(slot.key, []), "selected": str(values.get(field, "") or ""),
+            "error": errors.get(field, ""),
+        })
+    with_lectures = {slot.day.pk for slot in slots}
+    return {
+        "rows": rows,
+        "free_days": [d for d in needed if d.pk not in with_lectures],
+        "open_rows": sum(1 for r in rows if r["active"] is None),
+    }
+
+
+def _cover_context(application, days, is_owner, values, user=None, errors=None):
     """Dates that need cover, each with its assignments, plus the assign and hand-over forms' choices."""
     rows = (
         LeaveWorkload.objects.filter(leave_day__leave=application, is_deleted=False)
@@ -247,8 +279,10 @@ def _cover_context(application, days, is_owner, values, user=None):
                 "rows": [{"row": row, "checked": str(row.pk) in picked} for row in movable],
                 "assignee_options": transfer.assignee_options(application, target_dates),
             }
+    table = _lecture_table(application, needed, by_day, can_arrange, values, errors or {})
     return {
         "handover": handover,
+        "table": table,
         "dates": [
             {"day": d, "assignments": by_day.get(d.pk, []), "checked": d.date.isoformat() in checked}
             for d in needed
@@ -362,4 +396,18 @@ def workload_transfer(request, pk):
         f"Handed over {count} date{'' if count == 1 else 's'} to {workload.person_name(new_rows[0].assigned_staff)}. "
         "They can now accept or reject it from their inbox."
     ))
+    return redirect("leave_detail", pk=application.pk)
+
+
+@login_required
+@require_http_methods(["POST"])
+def workload_cover(request, pk):
+    """Save the cover table (changes request 4A)."""
+    application = _visible_application(request, pk)
+    try:
+        workload.assign_cover(application=application, data=request.POST, actor=request.user)
+    except DomainError as exc:
+        context = _detail_context(request, application, errors=exc.errors, values=request.POST)
+        return render(request, "leaves/leave_detail.html", context)
+    messages.success(request, "Cover requested. Each colleague can now accept or reject their lectures from their inbox.")
     return redirect("leave_detail", pk=application.pk)

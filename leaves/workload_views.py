@@ -6,8 +6,8 @@ from django.views.decorators.http import require_http_methods
 from core.permissions import role_required
 from core.validation import DomainError
 
-from . import workload
-from .models import LeaveApplication, LeaveWorkload
+from . import transfer_requests, workload
+from .models import LeaveApplication, LeaveWorkload, WorkloadTransferRequest
 from .workflow import next_step_text
 
 COVER = role_required(*workload.ANY_ROLE)
@@ -24,14 +24,21 @@ def workload_inbox(request):
     rows = (
         LeaveWorkload.objects.filter(assigned_staff=profile, is_deleted=False)
         .select_related("leave_day__leave__applicant__user", "leave_day__leave__applicant__department",
-                        "leave_day__leave__leave_type")
+                        "leave_day__leave__leave_type", "lecture")
         .order_by("date", "id")
     )
     if status in LeaveWorkload.Status.values:
         rows = rows.filter(status=status)
     page_obj = Paginator(rows, PAGE_SIZE).get_page(request.GET.get("page"))
+    pending = {
+        t.workload_id: t for t in WorkloadTransferRequest.objects.filter(
+            workload__in=[r.pk for r in page_obj], status=WorkloadTransferRequest.Status.PENDING
+        ).select_related("proposed_assignee__user")
+    }
     for row in page_obj:
         row.leave = row.leave_day.leave
+        row.pending_transfer = pending.get(row.pk)
+        row.can_request_transfer = row.pending_transfer is None and transfer_requests.can_request(row, row.leave, profile)
         row.can_answer = (
             row.status == LeaveWorkload.Status.PENDING
             and not row.leave.is_deleted

@@ -3,10 +3,66 @@
 assignee_options), application, is_owner, errors, values.{% endcomment %}
 <h2 class="h5 mt-4">Workload cover</h2>
 <p class="text-muted">
-  {{ cover.covered }} of {{ cover.required }} date{{ cover.required|pluralize }} covered and accepted.
-  {% if application.status == "WORKLOAD_PENDING" %}Every date needs at least one colleague, and everyone asked must accept. If anyone rejects, the leave is rejected.{% endif %}
+  {% if cover.table %}{{ cover.covered }} of {{ cover.required }} lecture{{ cover.required|pluralize }} covered and accepted.
+  {% else %}{{ cover.covered }} of {{ cover.required }} date{{ cover.required|pluralize }} covered and accepted.{% endif %}
+  {% if application.status == "WORKLOAD_PENDING" %}{% if cover.table %}Every lecture needs one colleague from your department who is free at that time, and each must accept. If anyone rejects, the leave is rejected.{% else %}Every date needs at least one colleague, and everyone asked must accept. If anyone rejects, the leave is rejected.{% endif %}{% endif %}
 </p>
 {% if errors.form %}<div class="alert alert-danger" role="alert">{{ errors.form }}</div>{% endif %}
+
+{% if cover.table %}
+{% if cover.table.rows %}
+<form method="post" action="{% url 'workload_cover' application.pk %}" novalidate>
+  {% csrf_token %}
+  <div class="table-responsive">
+    <table class="table align-middle bg-white border" style="max-width: 900px">
+      <thead class="table-light"><tr><th>Leave date</th><th>Lecture time</th><th style="min-width: 260px">Staff</th></tr></thead>
+      <tbody>
+      {% for r in cover.table.rows %}
+        <tr>
+          <td>{{ r.slot.day.date|date:"D, d M Y" }}{% if r.slot.day.day_part != "FULL" %} <span class="text-muted small">({{ r.slot.day.get_day_part_display }})</span>{% endif %}</td>
+          <td>{{ r.slot.lecture.start_time|time:"H:i" }} to {{ r.slot.lecture.end_time|time:"H:i" }}
+            <div class="small text-muted">{{ r.slot.lecture.label }}</div></td>
+          <td>
+            {% if r.active %}
+            <div class="d-flex flex-wrap align-items-center gap-2">
+              <span>{{ r.active.assigned_staff.user.get_full_name|default:r.active.assigned_staff.user.get_username }}</span>
+              {% if r.active.status == "ACCEPTED" %}<span class="badge text-bg-success">{{ r.active.get_status_display }}</span>
+              {% else %}<span class="badge text-bg-warning">{{ r.active.get_status_display }}</span>{% endif %}
+              {% if r.transfer_waiting %}<span class="badge text-bg-info">Transfer requested</span>{% endif %}
+              {% if r.active.transferred_from %}<span class="small text-muted">handed over from {{ r.active.transferred_from.assigned_staff.user.get_full_name|default:r.active.transferred_from.assigned_staff.user.get_username }}</span>{% endif %}
+              {% if cover.can_arrange and r.active.status == "PENDING" %}
+              <button class="btn btn-sm btn-outline-secondary" type="submit" formaction="{% url 'workload_remove' r.active.pk %}" formnovalidate>Withdraw</button>
+              {% endif %}
+            </div>
+            {% elif cover.can_arrange %}
+            <select name="{{ r.field }}" class="form-select form-select-sm{% if r.error %} is-invalid{% endif %}" aria-label="Colleague for {{ r.slot.day.date|date:'d M' }} {{ r.slot.lecture.start_time|time:'H:i' }}">
+              <option value="">Choose a colleague</option>
+              {% for pk, name, reason in r.options %}
+              <option value="{{ pk }}"{% if reason %} disabled{% endif %}{% if pk|stringformat:"s" == r.selected %} selected{% endif %}>{{ name }}{% if reason %} ({{ reason }}){% endif %}</option>
+              {% endfor %}
+            </select>
+            {% if r.error %}<div class="invalid-feedback d-block">{{ r.error }}</div>{% endif %}
+            {% else %}<span class="text-muted">Nobody</span>{% endif %}
+            {% for h in r.history %}
+            <div class="small text-muted">{{ h.assigned_staff.user.get_full_name|default:h.assigned_staff.user.get_username }}: {{ h.get_status_display|lower }}{% if h.remarks %}, “{{ h.remarks }}”{% endif %}</div>
+            {% endfor %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if cover.can_arrange and cover.table.open_rows %}
+  <button class="btn btn-primary mb-3" type="submit">Ask for cover</button>
+  <span class="text-muted small ms-2">You can save some lectures now and the rest later.</span>
+  {% endif %}
+</form>
+{% endif %}
+{% if cover.table.free_days %}
+<p class="text-muted small">No lectures on {% for d in cover.table.free_days %}{{ d.date|date:"D d M" }}{% if not forloop.last %}, {% endif %}{% endfor %}, so those dates need no cover.</p>
+{% endif %}
+{% if not cover.table.rows and not cover.table.free_days %}<p class="text-muted">Nothing needs cover.</p>{% endif %}
+{% else %}
 
 <div class="table-responsive">
   <table class="table align-middle bg-white border" style="max-width: 760px">
@@ -62,6 +118,8 @@ assignee_options), application, is_owner, errors, values.{% endcomment %}
     <button class="btn btn-primary" type="submit">Ask for cover</button>
   </form>
 </div>
+{% endif %}
+
 {% endif %}
 
 {% if cover.handover %}

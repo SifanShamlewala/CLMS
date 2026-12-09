@@ -16,11 +16,12 @@
 {% if page_obj.object_list %}
 <div class="table-responsive">
   <table class="table align-middle bg-white border">
-    <thead class="table-light"><tr><th>Date</th><th>Covering for</th><th>Leave</th><th>Status</th><th style="min-width: 280px">Your answer</th></tr></thead>
+    <thead class="table-light"><tr><th>Date</th><th>Lecture</th><th>Covering for</th><th>Leave</th><th>Status</th><th style="min-width: 280px">Your answer</th></tr></thead>
     <tbody>
     {% for w in page_obj %}
       <tr>
         <td>{{ w.date|date:"D, d M Y" }}{% if w.leave_day.day_part != "FULL" %}<div class="small text-muted">{{ w.leave_day.get_day_part_display }}</div>{% endif %}</td>
+        <td>{{ w.slot_text }}</td>
         <td>{{ w.leave.applicant.user.get_full_name|default:w.leave.applicant.user.get_username }}
           <div class="small text-muted">{{ w.leave.applicant.department.name }}</div></td>
         <td><a href="{% url 'leave_detail' w.leave.pk %}">#{{ w.leave.pk }}</a>
@@ -41,6 +42,16 @@
             <button class="btn btn-sm btn-success" type="submit" name="decision" value="accept">Accept</button>
             <button class="btn btn-sm btn-outline-danger" type="submit" name="decision" value="reject">Reject</button>
           </form>
+          {% elif w.pending_transfer %}
+          <span class="badge text-bg-info">Transfer requested</span>
+          <div class="small text-muted">To {{ w.pending_transfer.proposed_assignee.user.get_full_name|default:w.pending_transfer.proposed_assignee.user.get_username }}, waiting for a decision. The cover stays with you until then.</div>
+          <form method="post" action="{% url 'transfer_request_cancel' w.pending_transfer.pk %}" class="mb-0 mt-1">
+            {% csrf_token %}<button class="btn btn-sm btn-outline-secondary" type="submit">Take the request back</button>
+          </form>
+          {% elif w.can_request_transfer %}
+          <div class="small text-muted mb-1">No answer needed. Accepted cover can't be rejected or cancelled.</div>
+          <a class="btn btn-sm btn-outline-primary" href="{% url 'transfer_request_new' w.pk %}">Request transfer</a>
+          {% elif w.status == "ACCEPTED" %}<span class="text-muted small">No answer needed. Accepted cover can't be rejected or cancelled.</span>
           {% else %}<span class="text-muted small">No answer needed</span>{% endif %}
         </td>
       </tr>

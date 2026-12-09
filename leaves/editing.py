@@ -29,7 +29,7 @@ from . import notifications
 from .applications import APPLICANT_ROLES, _prepare
 from .cancellation import no_action_taken
 from .models import LeaveApplication, LeaveDay
-from .workload import active_workloads, close_active_cover, lock_leave
+from .workload import active_workloads, advance_if_complete, close_active_cover, lock_leave
 
 logger = logging.getLogger("vsclms.leave")
 
@@ -203,9 +203,12 @@ def edit_application(*, application, data, actor):
                 after={"added": added, "removed": sorted(removed), "kept": len(set(live_old) & set(new_by_date)),
                        "cover_closed": cover_closed},
             )
-            moved_on = leave.status != Status.WORKLOAD_PENDING
-            if moved_on:
-                notifications.review_needed(leave, actor=actor)
+            if leave.requires_workload and leave.status == Status.WORKLOAD_PENDING:
+                moved_on = advance_if_complete(leave, actor=actor)  # no lecture left to cover
+            else:
+                moved_on = leave.status != Status.WORKLOAD_PENDING
+                if moved_on:
+                    notifications.review_needed(leave, actor=actor)
     except IntegrityError:
         raise DomainError({
             "form": "Another application for these dates was just saved. Check My leaves, then try again."

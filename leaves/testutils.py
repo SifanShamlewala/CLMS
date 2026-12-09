@@ -252,3 +252,52 @@ class TransferTestCase(ReversalTestCase):
         data = {"assignee": str(to.pk), "workloads": ids, "remarks": remarks}
         data.update(extra)
         return transfer.transfer_workloads(application=leave, data=data, actor=(person or self.hod).user)
+
+
+class TimetableTestCase(WorkloadTestCase):
+    """Asha teaches Monday 09:00-10:00 and a Monday lab 14:00-17:00, and Tuesday 11:00-12:00.
+
+    Ben also teaches Monday 09:00-10:00; Chitra is free all week. So a Monday to Friday leave for Asha
+    needs cover for three lectures (Wednesday to Friday have none).
+    """
+
+    def setUp(self):
+        super().setUp()
+        from core.testutils import make_admin
+        self.admin = make_admin()
+        self.mon_am = self.lecture(self.asha, 0, "09:00", "10:00", "Physics", "FY")
+        self.mon_lab = self.lecture(self.asha, 0, "14:00", "17:00", "Physics Lab", "SY")
+        self.tue = self.lecture(self.asha, 1, "11:00", "12:00", "Optics", "TY")
+        self.ben_mon = self.lecture(self.ben, 0, "09:00", "10:00", "Mechanics", "FY")
+
+    def lecture(self, staff, weekday, start, end, subject="Subject", class_name=""):
+        import datetime
+        from leaves.models import Lecture
+        h1, m1 = map(int, start.split(":"))
+        h2, m2 = map(int, end.split(":"))
+        return Lecture.objects.create(
+            staff=staff, weekday=weekday, start_time=datetime.time(h1, m1), end_time=datetime.time(h2, m2),
+            subject=subject, class_name=class_name,
+        )
+
+    def cover(self, leave, picks, person=None):
+        """``picks`` maps a Lecture to the colleague who should cover it, on every date of the leave."""
+        from leaves import timetable, workload
+        slots, _ = timetable.required_slots(leave)
+        data = {}
+        for slot in slots:
+            if slot.lecture in picks:
+                data[f"cover_{slot.key}"] = str(picks[slot.lecture].pk)
+        return workload.assign_cover(application=leave, data=data, actor=(person or leave.applicant).user)
+
+    def accept_all(self, leave):
+        from leaves import workload
+        for row in self.rows(leave, status="PENDING", is_deleted=False):
+            workload.decide_workload(workload=row, decision="accept", remarks="", actor=row.assigned_staff.user)
+        leave.refresh_from_db()
+        return leave
+
+    def full_cover(self, leave=None):
+        leave = leave or self.apply()
+        self.cover(leave, {self.mon_am: self.chitra, self.mon_lab: self.chitra, self.tue: self.ben})
+        return self.accept_all(leave)
