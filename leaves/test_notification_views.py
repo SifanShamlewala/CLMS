@@ -33,8 +33,9 @@ class ListTests(InboxCase):
 
     def test_it_never_lists_other_peoples_alerts(self):
         self.sign_in(self.asha)
-        self.assertEqual(len(self.client.get(self.url).context["page_obj"]), 0)
-        self.assertContains(self.client.get(self.url), "Nothing here.")
+        shown = list(self.client.get(self.url).context["page_obj"])
+        # Asha sees only what was sent to her: the confirmation of her own application, none of the head's alerts.
+        self.assertEqual([(n.recipient, n.kind) for n in shown], [(self.asha.user, Kind.LEAVE_SUBMITTED)])
 
     def test_the_unread_filter(self):
         read = notifications.notify([self.hod], Kind.COVER_CLOSED, "Old news", "Done")[0]
@@ -147,7 +148,7 @@ class NavigationBadgeTests(InboxCase):
 
     def test_each_person_sees_only_their_own_count(self):
         self.sign_in(self.asha)
-        self.assertEqual(self.client.get(reverse("dashboard")).context["unread_notifications"], 0)
+        self.assertEqual(self.client.get(reverse("dashboard")).context["unread_notifications"], 1)   # her own confirmation only
 
     def test_the_login_page_works_without_a_user(self):
         self.client.logout()

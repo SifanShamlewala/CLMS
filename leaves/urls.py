@@ -1,7 +1,7 @@
 from django.urls import path
 
 from . import (
-    balance_views, application_views, approval_views, audit_views, notification_views, timetable_views,
+    balance_views, application_views, approval_views, audit_views, email_log_views, notification_views, timetable_views,
     transfer_views, views, workload_views,
 )
 
@@ -50,5 +50,8 @@ urlpatterns = [
     path("notifications/", notification_views.notification_list, name="notification_list"),
     path("notifications/read-all/", notification_views.notification_read_all, name="notification_read_all"),
     path("notifications/<int:pk>/open/", notification_views.notification_open, name="notification_open"),
+    path("notifications/emails/", email_log_views.email_log, name="email_log"),
+    path("notifications/emails/retry-failed/", email_log_views.email_retry_failed, name="email_retry_failed"),
+    path("notifications/emails/<int:pk>/retry/", email_log_views.email_retry, name="email_retry"),
     path("audit/", audit_views.audit_list, name="audit_list"),
 ]

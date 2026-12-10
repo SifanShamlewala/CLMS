@@ -8,6 +8,7 @@
 * The text names people and dates but never balances, so it is safe for any recipient.
 """
 import logging
+from decimal import Decimal
 from functools import partial
 
 from django.conf import settings
@@ -16,8 +17,11 @@ from django.db import transaction
 from django.urls import reverse
 from django.utils import timezone
 
+from django.contrib.auth import get_user_model
+
 from accounts.models import StaffProfile
 
+from . import email_content
 from .models import LeaveApplication, Notification
 
 logger = logging.getLogger("vsclms.notifications")
@@ -32,7 +36,7 @@ def _day(value):
 
 
 def _dates(dates):
-    dates = sorted(dates)
+    dates = sorted(set(dates))   # a date with several lectures is still one date
     shown = ", ".join(_day(d) for d in dates[:4])
     return shown + (f" and {len(dates) - 4} more" if len(dates) > 4 else "")
 
@@ -46,14 +50,18 @@ def leave_url(leave):
 
 
 # --------------------------------------------------------------------- the core
-def notify(recipients, kind, title, message, *, actor=None, leave=None, url=""):
-    """Create one in-app notification per recipient (users or staff profiles). Returns the rows."""
+def notify(recipients, kind, title, message, *, actor=None, leave=None, url="", tell_actor=False):
+    """Create one in-app notification per recipient (users or staff profiles). Returns the rows.
+
+    The actor is normally left out (nobody is told about what they just did); ``tell_actor`` keeps them in, for
+    confirmations such as "your application was submitted".
+    """
     users, seen = [], set()
     for who in recipients:
         user = getattr(who, "user", who)  # accept a StaffProfile or a User
         if user is None or user.pk in seen or not user.is_active:
             continue
-        if actor is not None and user.pk == actor.pk:
+        if actor is not None and user.pk == actor.pk and not tell_actor:
             continue  # nobody is told about what they just did
         seen.add(user.pk)
         users.append(user)
@@ -81,23 +89,65 @@ def deliver(notification_ids):
 
 def _deliver_one(row):
     address = (row.recipient.email or "").strip()
+    row.email_attempts += 1
     if not address:
         row.email_status = Notification.EmailStatus.SKIPPED
-        row.save(update_fields=["email_status"])
+        row.email_to, row.email_error = "", ""
+        row.save(update_fields=["email_status", "email_to", "email_error", "email_attempts"])
         return
     link = f"{settings.SITE_URL.rstrip('/')}{row.url}" if row.url else ""
-    body = row.message + (f"\n\nOpen it here: {link}" if link else "")
+    row.email_to = address
     try:
-        send_mail(row.title, body, settings.DEFAULT_FROM_EMAIL, [address], fail_silently=False)
+        subject, text, html = email_content.build(row, link)
+        row.email_subject = subject
+        send_mail(subject, text, settings.DEFAULT_FROM_EMAIL, [address], fail_silently=False, html_message=html)
     except Exception as exc:  # noqa: BLE001 - any mail problem is recorded, not raised
         row.email_status = Notification.EmailStatus.FAILED
         row.email_error = f"{type(exc).__name__}: {exc}"[:200]
-        row.save(update_fields=["email_status", "email_error"])
+        row.save(update_fields=["email_status", "email_error", "email_to", "email_subject", "email_attempts"])
         logger.warning("Email for notification %s failed: %s", row.pk, exc)
         return
     row.email_status = Notification.EmailStatus.SENT
     row.email_sent_at = timezone.now()
-    row.save(update_fields=["email_status", "email_sent_at"])
+    row.email_error = ""
+    row.save(update_fields=["email_status", "email_sent_at", "email_error", "email_to", "email_subject", "email_attempts"])
+
+
+def retry_delivery(row, actor):
+    """An administrator sends a failed (or never-sent) email again. Returns the row with its new status."""
+    from core.permissions import require_administrator
+    from core.validation import DomainError
+
+    require_administrator(actor)
+    with transaction.atomic():
+        row = Notification.objects.select_for_update().select_related("recipient").get(pk=row.pk)
+        if row.email_status not in (Notification.EmailStatus.FAILED, Notification.EmailStatus.PENDING):
+            raise DomainError({"form": "Only an email that failed or was never sent can be sent again."})
+        _deliver_one(row)
+    logger.info("email for notification %s retried by user %s: %s", row.pk, actor.pk, row.email_status)
+    return row
+
+
+def retry_all_failed(actor, limit=200):
+    """Send every failed email again (at most ``limit``). Returns ``{tried, sent, failed}``."""
+    from core.permissions import require_administrator
+
+    require_administrator(actor)
+    ids = list(Notification.objects.filter(email_status=Notification.EmailStatus.FAILED).order_by("id").values_list("pk", flat=True)[:limit])
+    outcome = {"tried": 0, "sent": 0, "failed": 0}
+    for pk in ids:
+        row = retry_delivery(Notification(pk=pk), actor)
+        outcome["tried"] += 1
+        outcome["sent" if row.email_status == Notification.EmailStatus.SENT else "failed"] += 1
+    return outcome
+
+
+def oversight():
+    """The people kept informed of important events (default D89): the Principal and every active administrator who
+    has an email address."""
+    principals = list(StaffProfile.objects.filter(role=Role.PRINCIPAL, is_active=True).select_related("user"))
+    admins = list(get_user_model().objects.filter(is_superuser=True, is_active=True).exclude(email=""))
+    return principals + admins
 
 
 # ------------------------------------------------------------------ who decides
@@ -119,8 +169,10 @@ def review_needed(leave, actor=None):
     reviewers = reviewers_for(leave)
     if not reviewers:
         return []
+    # At the Principal stage the administrators are kept informed too (decision D89).
+    informed = administrators() if leave.status == Status.PRINCIPAL_PENDING else []
     return notify(
-        reviewers, Kind.REVIEW_NEEDED, "A leave is waiting for your decision",
+        list(reviewers) + informed, Kind.REVIEW_NEEDED, "A leave is waiting for your decision",
         f"{_name(leave.applicant)} applied for {leave.leave_type.name} "
         f"({leave.start_date:%d %b} to {leave.end_date:%d %b %Y}), application #{leave.pk}.",
         actor=actor, leave=leave,
@@ -222,18 +274,20 @@ def head_approved(leave, actor, remarks):
 
 
 def leave_rejected(leave, actor, by, remarks):
-    return notify(
+    sent = notify(
         [leave.applicant], Kind.LEAVE_REJECTED, "Your leave was rejected",
         f"Your {leave.leave_type.name} application #{leave.pk} was rejected by {by}. Remarks: {remarks}",
         actor=actor, leave=leave,
     )
+    return sent + outcome_copy(leave, "A leave was rejected", actor)
 
 
 def leave_approved(leave, actor):
     paid, lwp = f"{leave.total_days_paid.normalize():f}", f"{leave.total_days_lwp.normalize():f}"
     text = f"Your {leave.leave_type.name} application #{leave.pk} is approved: {paid} paid day(s)"
     text += f", {lwp} without pay." if leave.total_days_lwp else "."
-    return notify([leave.applicant], Kind.LEAVE_APPROVED, "Your leave was approved", text, actor=actor, leave=leave)
+    sent = notify([leave.applicant], Kind.LEAVE_APPROVED, "Your leave was approved", text, actor=actor, leave=leave)
+    return sent + outcome_copy(leave, "A leave was approved", actor)
 
 
 def leave_cancelled_by_system(leave, reason):
@@ -282,6 +336,14 @@ def transfer_requested(leave, request, actor):
         f"(leave #{leave.pk}) to {_name(request.proposed_assignee)}. Reason: {request.reason}",
         actor=actor, leave=leave, url=reverse("transfer_queue"),
     )
+    approver_ids = {p.user_id for p in transfer_approvers(leave)}
+    others = [who for who in oversight() if getattr(who, "user_id", who.pk) not in approver_ids]
+    sent += notify(
+        others, Kind.TRANSFER_REQUESTED, "A cover transfer was requested",
+        f"{_name(row.assigned_staff)} asks to hand over cover for {_name(leave.applicant)} on {what} (leave #{leave.pk}) "
+        f"to {_name(request.proposed_assignee)}. It is waiting for a decision. Reason: {request.reason}",
+        actor=actor, leave=leave, url=reverse("transfer_queue"),
+    )
     sent += notify(
         [request.proposed_assignee], Kind.TRANSFER_REQUESTED, "You were proposed to take over cover",
         f"{_name(row.assigned_staff)} proposed that you take over cover for {_name(leave.applicant)} on {what} "
@@ -317,5 +379,90 @@ def transfer_decided(leave, request, approved, remarks, actor):
             [request.proposed_assignee], Kind.TRANSFER_DECIDED, "A transfer request was rejected",
             f"The request to hand cover for {_name(leave.applicant)} on {what} (leave #{leave.pk}) to you was rejected.",
             actor=actor, leave=leave, url=reverse("workload_inbox"),
+        )
+    return sent
+
+
+# ------------------------------------------------- more events (changes request section 9, decision D89)
+def _num(value):
+    """A number of days without trailing zeros (12.0 becomes 12). Accepts ints, strings and Decimals."""
+    return f"{Decimal(str(value)).normalize():f}"
+
+
+def administrators():
+    """Active administrator accounts that have an email address."""
+    return list(get_user_model().objects.filter(is_superuser=True, is_active=True).exclude(email=""))
+
+
+def leave_submitted(leave):
+    """Confirm to the applicant that the application was saved, and say where it is now."""
+    return notify(
+        [leave.applicant], Kind.LEAVE_SUBMITTED, "Your leave application was submitted",
+        f"Your {leave.leave_type.name} application #{leave.pk} for {leave.start_date:%d %b} to {leave.end_date:%d %b %Y} was submitted. "
+        f"It is now: {leave.get_status_display().lower()}.",
+        actor=leave.applicant.user, leave=leave, tell_actor=True,
+    )
+
+
+def balance_updated(balance, reason, actor):
+    """Tell a staff member their balance changed. The text carries the new figures, and goes to the owner only (D71)."""
+    text = (
+        f"Your {balance.leave_type.name} balance for {balance.academic_year.name} is now {_num(balance.remaining)} day(s) "
+        f"({_num(balance.total)} in total, {_num(balance.used)} used). {reason}"
+    )
+    return notify([balance.staff], Kind.BALANCE_UPDATED, "Your leave balance was updated", text, actor=actor, url=reverse("dashboard"))
+
+
+def cover_completed(leave, actor):
+    """All cover is accepted: tell the Principal and the administrators (the next reviewer is told separately)."""
+    return notify(
+        oversight(), Kind.COVER_COMPLETED, "Cover is complete for a leave",
+        f"All cover for {_name(leave.applicant)}'s {leave.leave_type.name} leave #{leave.pk} "
+        f"({leave.start_date:%d %b} to {leave.end_date:%d %b %Y}) is accepted. The leave is now: {leave.get_status_display().lower()}.",
+        actor=actor, leave=leave,
+    )
+
+
+def outcome_copy(leave, headline, actor):
+    """A copy of a leave's outcome for the Principal and the administrators ("leave approval status updates")."""
+    return notify(
+        oversight(), Kind.LEAVE_PROGRESS, headline,
+        f"{_name(leave.applicant)}'s {leave.leave_type.name} leave #{leave.pk} "
+        f"({leave.start_date:%d %b} to {leave.end_date:%d %b %Y}): {leave.get_status_display().lower()}.",
+        actor=actor, leave=leave,
+    )
+
+
+def cover_conflicts(profile, dates):
+    """Live cover duties of ``profile`` on any of ``dates``, grouped by the leave being covered."""
+    from .models import LeaveWorkload
+
+    rows = LeaveWorkload.objects.filter(
+        assigned_staff=profile, date__in=list(dates), is_deleted=False,
+        status__in=(LeaveWorkload.Status.PENDING, LeaveWorkload.Status.ACCEPTED),
+        leave_day__leave__is_deleted=False,
+        leave_day__leave__status__in=(Status.WORKLOAD_PENDING, Status.HOD_PENDING, Status.PRINCIPAL_PENDING, Status.APPROVED),
+    ).select_related("leave_day__leave__applicant__user", "leave_day__leave__applicant__department", "leave_day__leave__leave_type")
+    grouped = {}
+    for row in rows:
+        grouped.setdefault(row.leave_day.leave, []).append(row)
+    return grouped
+
+
+def workload_conflicts(new_leave, actor):
+    """Someone applied for leave on dates when they are covering lectures for a colleague: an important conflict.
+
+    Tell the colleague on leave, whoever approves transfers there, the Principal and the administrators.
+    """
+    dates = [d.date for d in new_leave.days.all()]
+    sent = []
+    for covered_leave, rows in cover_conflicts(new_leave.applicant, dates).items():
+        shown = ", ".join(sorted({f"{r.date:%a %d %b}" + (f" {r.start_time:%H:%M}-{r.end_time:%H:%M}" if r.lecture_label else "") for r in rows}))
+        recipients = [covered_leave.applicant] + transfer_approvers(covered_leave) + oversight()
+        sent += notify(
+            recipients, Kind.WORKLOAD_CONFLICT, "Cover conflict: a colleague applied for leave",
+            f"{_name(new_leave.applicant)} applied for leave #{new_leave.pk} but is also covering for {_name(covered_leave.applicant)} "
+            f"(leave #{covered_leave.pk}) on {shown}. Another colleague has to take over: ask for a transfer.",
+            actor=actor, leave=covered_leave, url=reverse("transfer_queue"),
         )
     return sent

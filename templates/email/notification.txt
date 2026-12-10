@@ -1,0 +1,20 @@
+{% autoescape off %}Hello {{ name }},
+
+{{ message }}
+{% if leave %}
+Leave details
+  Application: #{{ leave.number }} ({{ leave.type }})
+  Staff member: {{ leave.applicant }}, {{ leave.department }} (employee ID {{ leave.employee_id }})
+  Dates: {{ leave.dates }}{% if leave.days %} ({{ leave.days }} counted day{{ leave.days|pluralize }}){% endif %}
+  Current status: {{ leave.status }}
+{% endif %}{% if lectures %}
+Lectures and cover
+{% for item in lectures %}  - {{ item.text }}{% if item.who %} ({{ item.who }}, {{ item.status }}){% endif %}
+{% endfor %}{% endif %}{% if action %}
+What to do next
+  {{ action }}
+{% endif %}{% if link %}
+Open it here: {{ link }}
+{% endif %}
+This is an automated message from VSCLMS. Please do not reply to it.
+{% endautoescape %}

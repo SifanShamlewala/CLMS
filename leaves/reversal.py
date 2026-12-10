@@ -97,6 +97,8 @@ def reverse_days(*, application, data, actor):
                 after={"remaining": ledger[-1].balance_after, "restored": restored},
             )
         notifications.days_reversed(leave, actor, [d.date for d in days], cleaned["remarks"])
+        if ledger:
+            notifications.balance_updated(balance, f"{restored.normalize():f} day(s) were given back for leave #{leave.pk}.", actor)
     return {"days": [d.date for d in days], "restored": restored}
 
 

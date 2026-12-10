@@ -199,6 +199,8 @@ def _advance_if_complete(leave, actor=None):
         before={"status": Status.WORKLOAD_PENDING}, after={"status": leave.status},
     )
     notifications.review_needed(leave, actor=actor)
+    if timetable.required_slots(leave)[0]:
+        notifications.cover_completed(leave, actor)
     return True
 
 

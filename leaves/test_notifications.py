@@ -78,9 +78,12 @@ class EmailTests(NotifyTestCase):
         self.assertEqual((row.email_status, row.email_error), (Email.SENT, ""))
         self.assertIsNotNone(row.email_sent_at)
         message = mail.outbox[0]
-        self.assertEqual((message.subject, message.to), ("Asked", ["ben@example.edu"]))
+        self.assertEqual((message.subject, message.to), ("[VSCLMS] Asked", ["ben@example.edu"]))
         self.assertIn("Please cover Mon.", message.body)
         self.assertIn("http://127.0.0.1:8000/workload/", message.body)
+        self.assertEqual(row.email_to, "ben@example.edu")
+        self.assertEqual(row.email_subject, "[VSCLMS] Asked")
+        self.assertEqual(row.email_attempts, 1)
 
     def test_a_person_without_an_email_address_gets_the_alert_but_no_email(self):
         self.ben.user.email = ""
@@ -254,8 +257,12 @@ class WhoIsToldTests(NotifyTestCase):
     def test_no_alert_ever_shows_a_balance(self):
         leave = self.pending_principal()
         self.decide(leave, self.principal, "approve")
-        for row in Notification.objects.all():
+        # Decision D45: alerts never show balances. The one exception is the "your balance was updated" message,
+        # which goes to the person whose balance it is (decision D71).
+        for row in Notification.objects.exclude(kind=Kind.BALANCE_UPDATED):
             self.assertNotIn("balance", (row.title + row.message).lower())
+        for row in Notification.objects.filter(kind=Kind.BALANCE_UPDATED):
+            self.assertEqual(row.recipient, self.asha.user)
 
     def test_cancelling_tells_the_colleagues_with_open_requests(self):
         leave = self.apply(start_date=MON.isoformat(), end_date=TUE.isoformat())

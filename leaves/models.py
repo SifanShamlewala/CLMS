@@ -517,6 +517,10 @@ class Notification(models.Model):
         HOLIDAY_ADJUSTED = "HOLIDAY_ADJUSTED", "Holiday adjustment"
         TRANSFER_REQUESTED = "TRANSFER_REQUESTED", "Transfer requested"
         TRANSFER_DECIDED = "TRANSFER_DECIDED", "Transfer decided"
+        LEAVE_SUBMITTED = "LEAVE_SUBMITTED", "Leave submitted"
+        BALANCE_UPDATED = "BALANCE_UPDATED", "Balance updated"
+        COVER_COMPLETED = "COVER_COMPLETED", "Cover completed"
+        WORKLOAD_CONFLICT = "WORKLOAD_CONFLICT", "Workload conflict"
 
     class EmailStatus(models.TextChoices):
         PENDING = "PENDING", "Waiting to send"
@@ -538,6 +542,11 @@ class Notification(models.Model):
     email_status = models.CharField(max_length=10, choices=EmailStatus, default=EmailStatus.PENDING)
     email_sent_at = models.DateTimeField(null=True, blank=True)
     email_error = models.CharField(max_length=200, blank=True)
+    # What was really sent and to whom, kept on the row so the email history stays true even if the person's
+    # address or the wording changes later (changes request 9).
+    email_to = models.CharField(max_length=254, blank=True)
+    email_subject = models.CharField(max_length=200, blank=True)
+    email_attempts = models.PositiveSmallIntegerField(default=0)
 
     class Meta:
         ordering = ["-created_at", "-id"]

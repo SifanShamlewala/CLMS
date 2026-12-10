@@ -175,9 +175,14 @@ class NotifyTestCase(ApprovalTestCase):
         rows = Notification.objects.filter(recipient=user).order_by("created_at", "id")
         return list(rows.filter(kind=kind) if kind else rows)
 
-    def everyone_alerted(self):
+    def everyone_alerted(self, *, confirmations=False):
+        """Who received an alert. The "your application was submitted" confirmation is left out unless asked for,
+        because most tests are about who else has to act or is informed."""
         from leaves.models import Notification
-        return sorted(set(Notification.objects.values_list("recipient__username", flat=True)))
+        rows = Notification.objects.all()
+        if not confirmations:
+            rows = rows.exclude(kind="LEAVE_SUBMITTED")
+        return sorted(set(rows.values_list("recipient__username", flat=True)))
 
 
 class EditTestCase(WorkloadTestCase):

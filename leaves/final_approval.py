@@ -108,4 +108,6 @@ def finalize_approval(leave, *, actor, auto=False, remarks=""):
             before={"remaining": available}, after={"remaining": leave.balance_after, "deducted": paid_total},
         )
     notifications.leave_approved(leave, actor)
+    if ledger:
+        notifications.balance_updated(balance, f"{paid_total.normalize():f} day(s) were deducted for leave #{leave.pk}.", actor)
     return {"paid": paid_total, "lwp": lwp_total, "balance_after": leave.balance_after}

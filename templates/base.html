@@ -112,6 +112,10 @@
            href="{% url 'policy_edit' %}">Policy</a>
       </li>
       <li class="nav-item">
+        <a class="nav-link {% if 'email' in request.resolver_match.url_name %}active{% endif %}"
+           href="{% url 'email_log' %}">Email history</a>
+      </li>
+      <li class="nav-item">
         <a class="nav-link {% if request.resolver_match.url_name == 'audit_list' %}active{% endif %}"
            href="{% url 'audit_list' %}">Audit log</a>
       </li>

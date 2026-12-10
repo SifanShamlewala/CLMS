@@ -348,6 +348,8 @@ def submit_application(*, user, data):
             # Tell whoever must act next (the head, or the Principal), if anyone must.
             if not advanced:
                 notifications.review_needed(application, actor=user)
+            notifications.leave_submitted(application)
+            notifications.workload_conflicts(application, actor=user)
     except IntegrityError:  # someone else's request got the same dates first
         raise DomainError({
             "form": "Another application for these dates was just saved. Check My leaves, then try again."

@@ -14,6 +14,7 @@ from core.validation import (
 )
 
 from .models import BalanceTransaction, StaffLeaveBalance
+from . import notifications
 
 logger = logging.getLogger("vsclms.setup")
 
@@ -66,6 +67,7 @@ def create_balance(*, data, actor):
                 "BALANCE_CREATED", actor=actor, target=_balance_label(balance),
                 after={"total": balance.total, "used": balance.used},
             )
+            notifications.balance_updated(balance, "A balance was set up for you.", actor)
     except IntegrityError:  # a concurrent request created the same balance first
         raise DomainError({"form": CONFLICT_MESSAGE}) from None
     return balance
@@ -107,4 +109,5 @@ def update_balance(*, balance, data, actor):
             before={"total": before, "remaining": remaining_before},
             after={"total": locked.total, "remaining": locked.remaining},
         )
+        notifications.balance_updated(locked, f"Reason: {cleaned['remarks']}", actor)
     return locked

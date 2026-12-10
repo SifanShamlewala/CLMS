@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}Email history | VSCLMS{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <h1 class="h4 mb-0">Email history</h1>
+  <form method="post" action="{% url 'email_retry_failed' %}" class="mb-0">
+    {% csrf_token %}
+    <input type="hidden" name="back" value="{{ request.get_full_path }}">
+    <button class="btn btn-outline-danger" type="submit"{% if not failed_total %} disabled{% endif %}>Send all {{ failed_total }} failed again</button>
+  </form>
+</div>
+<p class="text-muted">Every alert that is also sent by email is listed here with what happened. Emails are sent after the change is saved; if sending fails the change still stands, and you can send the email again.</p>
+
+<div class="row g-2 mb-3">
+  <div class="col-6 col-md-3"><div class="card card-body py-2"><div class="text-muted small">Sent</div><div class="h5 mb-0 text-success">{{ counts.sent }}</div></div></div>
+  <div class="col-6 col-md-3"><div class="card card-body py-2"><div class="text-muted small">Failed</div><div class="h5 mb-0 text-danger">{{ counts.failed }}</div></div></div>
+  <div class="col-6 col-md-3"><div class="card card-body py-2"><div class="text-muted small">No email address</div><div class="h5 mb-0">{{ counts.skipped }}</div></div></div>
+  <div class="col-6 col-md-3"><div class="card card-body py-2"><div class="text-muted small">Waiting to send</div><div class="h5 mb-0">{{ counts.pending }}</div></div></div>
+</div>
+
+<form method="get" class="card card-body mb-3">
+  <div class="row g-2 align-items-end">
+    <div class="col-md-2">{% include "partials/select.html" with name="status" label="Result" options=status_options blank="All" values=filters errors=None %}</div>
+    <div class="col-md-3">{% include "partials/select.html" with name="kind" label="Kind" options=kind_options blank="All kinds" values=filters errors=None %}</div>
+    <div class="col-md-3">
+      <label class="form-label" for="id_q">Search</label>
+      <input id="id_q" name="q" class="form-control" value="{{ filters.q }}" placeholder="Name, address or subject">
+    </div>
+    <div class="col-md-2"><label class="form-label" for="id_from">From</label><input id="id_from" type="date" name="date_from" class="form-control" value="{{ filters.date_from }}"></div>
+    <div class="col-md-2"><label class="form-label" for="id_to">To</label><input id="id_to" type="date" name="date_to" class="form-control" value="{{ filters.date_to }}"></div>
+  </div>
+  <div class="d-flex gap-2"><button class="btn btn-outline-primary" type="submit">Filter</button>{% if has_filters %}<a class="btn btn-outline-secondary" href="{% url 'email_log' %}">Clear</a>{% endif %}</div>
+</form>
+
+{% if page_obj %}
+<div class="table-responsive">
+  <table class="table align-middle bg-white border">
+    <thead class="table-light"><tr><th>When</th><th>To</th><th>Subject</th><th>Kind</th><th>Result</th><th class="text-end"></th></tr></thead>
+    <tbody>
+    {% for n in page_obj %}
+      <tr>
+        <td class="text-nowrap">{{ n.created_at|date:"d M Y H:i" }}</td>
+        <td>{{ n.recipient.get_full_name|default:n.recipient.get_username }}<div class="small text-muted">{% if n.email_to %}{{ n.email_to }}{% elif n.recipient.email %}{{ n.recipient.email }}{% else %}no address{% endif %}</div></td>
+        <td>{{ n.email_subject|default:n.title }}{% if n.leave %}<div class="small"><a href="{% url 'leave_detail' n.leave.pk %}">Leave #{{ n.leave.pk }}</a></div>{% endif %}</td>
+        <td><span class="text-muted small">{{ n.get_kind_display }}</span></td>
+        <td>
+          {% if n.email_status == "SENT" %}<span class="badge text-bg-success">Sent</span><div class="small text-muted">{{ n.email_sent_at|date:"d M H:i" }}</div>
+          {% elif n.email_status == "FAILED" %}<span class="badge text-bg-danger">Failed</span><div class="small text-danger">{{ n.email_error }}</div>
+          {% elif n.email_status == "SKIPPED" %}<span class="badge text-bg-secondary">No address</span>
+          {% else %}<span class="badge text-bg-warning">Waiting</span>{% endif %}
+          {% if n.email_attempts > 1 %}<div class="small text-muted">{{ n.email_attempts }} attempts</div>{% endif %}
+        </td>
+        <td class="text-end">
+          {% if n.email_status == "FAILED" or n.email_status == "PENDING" %}
+          <form method="post" action="{% url 'email_retry' n.pk %}" class="d-inline mb-0">{% csrf_token %}<input type="hidden" name="back" value="{{ request.get_full_path }}"><button class="btn btn-sm btn-outline-primary" type="submit">Send again</button></form>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% include "partials/pagination.html" %}
+{% else %}
+<div class="card card-body text-center py-5">
+  {% if has_filters %}<p class="mb-3">No emails match these filters.</p><div><a class="btn btn-outline-primary" href="{% url 'email_log' %}">Clear filters</a></div>
+  {% else %}<p class="mb-0">No emails yet. They appear here as soon as the system sends its first alert.</p>{% endif %}
+</div>
+{% endif %}
+{% endblock %}
