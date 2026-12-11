@@ -16,7 +16,7 @@ from django.db.models import Q
 
 from accounts.models import Department, StaffProfile
 from core.permissions import get_profile, is_administrator
-from leaves.models import LeaveDay, LeaveWorkload
+from leaves.models import LeaveApplication, LeaveDay, LeaveWorkload, WorkloadTransferRequest
 
 Role = StaffProfile.Role
 
@@ -25,7 +25,35 @@ DEPARTMENT_USAGE = "department-usage"
 MONTHLY = "monthly"
 LWP = "lwp"
 WORKLOAD = "workload"
-ALL_REPORTS = (STAFF_SUMMARY, DEPARTMENT_USAGE, MONTHLY, LWP, WORKLOAD)
+# Changes request 7: the other reports, by category.
+STAFF_LIST, STAFF_BY_DEPARTMENT, STAFF_DETAILS = "staff-list", "staff-by-department", "staff-details"
+LEAVE_ALL, LEAVE_APPROVED, LEAVE_REJECTED, LEAVE_PENDING = (
+    "leave-all", "leave-approved", "leave-rejected", "leave-pending"
+)
+BALANCE_STAFF, BALANCE_DEPARTMENT, BALANCE_UTILISATION = "balance-staff", "balance-department", "balance-utilisation"
+DEPARTMENT_LEAVE, DEPARTMENT_STAFF = "department-leave", "department-staff"
+WORKLOAD_STAFF, WORKLOAD_DEPARTMENT = "workload-staff", "workload-department"
+COVERAGE_LECTURES, COVERAGE_COLLEAGUE, COVERAGE_PENDING = "coverage-lectures", "coverage-colleague", "coverage-pending"
+TRANSFER_HISTORY, TRANSFER_PENDING = "transfer-history", "transfer-pending"
+HOLIDAY_LIST, HOLIDAY_CALENDAR = "holiday-list", "holiday-calendar"
+ANALYTICS_MONTHLY, ANALYTICS_YEARLY = "analytics-monthly", "analytics-yearly"
+ANALYTICS_PATTERN, ANALYTICS_WORKLOAD = "analytics-pattern", "analytics-workload"
+
+ALL_REPORTS = (
+    STAFF_SUMMARY, DEPARTMENT_USAGE, MONTHLY, LWP, WORKLOAD,
+    STAFF_LIST, STAFF_BY_DEPARTMENT, STAFF_DETAILS,
+    LEAVE_ALL, LEAVE_APPROVED, LEAVE_REJECTED, LEAVE_PENDING,
+    BALANCE_STAFF, BALANCE_DEPARTMENT, BALANCE_UTILISATION,
+    DEPARTMENT_LEAVE, DEPARTMENT_STAFF, WORKLOAD_STAFF, WORKLOAD_DEPARTMENT,
+    COVERAGE_LECTURES, COVERAGE_COLLEAGUE, COVERAGE_PENDING, TRANSFER_HISTORY, TRANSFER_PENDING,
+    HOLIDAY_LIST, HOLIDAY_CALENDAR,
+    ANALYTICS_MONTHLY, ANALYTICS_YEARLY, ANALYTICS_PATTERN, ANALYTICS_WORKLOAD,
+)
+# A staff member may read only reports that are about their own leave and balance, or public facts.
+SELF_REPORTS = (
+    STAFF_SUMMARY, STAFF_DETAILS, LEAVE_ALL, LEAVE_APPROVED, LEAVE_REJECTED, LEAVE_PENDING,
+    BALANCE_STAFF, BALANCE_UTILISATION, HOLIDAY_LIST, HOLIDAY_CALENDAR,
+)
 
 ALL = "ALL"
 DEPARTMENT = "DEPARTMENT"
@@ -61,7 +89,7 @@ class ReportScope:
         return {ALL: "the whole institution", DEPARTMENT: "your department", SELF: "your own leave"}[self.kind]
 
     def allowed_reports(self):
-        return (STAFF_SUMMARY,) if self.kind == SELF else ALL_REPORTS
+        return SELF_REPORTS if self.kind == SELF else ALL_REPORTS
 
     def can_see(self, slug):
         return slug in self.allowed_reports()
@@ -95,6 +123,24 @@ class ReportScope:
         rows = LeaveWorkload.objects.filter(leave_day__leave__is_deleted=False)
         if self.kind == DEPARTMENT:
             return rows.filter(workload_department_q(self.department_id))
+        if self.kind == SELF:
+            return rows.none()
+        return rows
+
+    def applications(self):
+        """Live leave applications this person may read."""
+        rows = LeaveApplication.objects.filter(is_deleted=False)
+        if self.kind == DEPARTMENT:
+            return rows.filter(applicant__department_id=self.department_id)
+        if self.kind == SELF:
+            return rows.filter(applicant=self.profile)
+        return rows
+
+    def transfers(self):
+        """Transfer requests of live leaves in this person's scope (none for a staff member)."""
+        rows = WorkloadTransferRequest.objects.filter(workload__leave_day__leave__is_deleted=False)
+        if self.kind == DEPARTMENT:
+            return rows.filter(workload__leave_day__leave__applicant__department_id=self.department_id)
         if self.kind == SELF:
             return rows.none()
         return rows

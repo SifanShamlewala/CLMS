@@ -4,7 +4,10 @@
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-1">
   <h1 class="h4 mb-0">{{ result.title }}</h1>
-  <a class="btn btn-outline-secondary btn-sm" href="{% url 'report_index' %}">All reports</a>
+  <div class="d-flex flex-wrap gap-2">
+    <a class="btn btn-outline-danger btn-sm" href="{% url 'report_pdf' spec.slug %}?{{ query }}">Download PDF</a>
+    <a class="btn btn-outline-secondary btn-sm" href="{% url 'report_index' %}">All reports</a>
+  </div>
 </div>
 <p class="text-muted">{{ spec.summary }} Showing {{ scope.label }}{% if year %}, academic year {{ year.name }}{% endif %}.</p>
 
@@ -16,13 +19,16 @@
 
 <form method="get" class="card card-body mb-3">
   <div class="row g-2 align-items-end">
-    <div class="col-md-3">{% include "partials/select.html" with name="year" label="Academic year" options=year_options values=values errors=None %}</div>
-    <div class="col-md-3">{% include "partials/select.html" with name="leave_type" label="Leave type" options=type_options blank="All leave types" values=values errors=None %}</div>
-    {% if department_options %}
+    {% if "year" in spec.fields %}<div class="col-md-3">{% include "partials/select.html" with name="year" label="Academic year" options=year_options values=values errors=None %}</div>{% endif %}
+    {% if "leave_type" in spec.fields %}<div class="col-md-3">{% include "partials/select.html" with name="leave_type" label="Leave type" options=type_options blank="All leave types" values=values errors=None %}</div>{% endif %}
+    {% if department_options and "department" in spec.fields %}
     <div class="col-md-3">{% include "partials/select.html" with name="department" label="Department" options=department_options blank="All departments" values=values errors=None %}</div>
     {% endif %}
+    {% if staff_options %}
+    <div class="col-md-3">{% include "partials/select.html" with name="staff" label="Staff member" options=staff_options blank="Everyone" values=values errors=None %}</div>
+    {% endif %}
     {% if "status" in spec.fields %}
-    <div class="col-md-3">{% include "partials/select.html" with name="status" label="Status" options=status_options blank="All statuses" values=values errors=None %}</div>
+    <div class="col-md-3">{% include "partials/select.html" with name="status" label=spec.status_label options=status_options blank="All" values=values errors=None %}</div>
     {% endif %}
     {% if "date_from" in spec.fields %}
     <div class="col-md-3 mb-3"><label class="form-label" for="id_date_from">From date</label><input class="form-control" type="date" id="id_date_from" name="date_from" value="{{ date_from }}"></div>
@@ -37,21 +43,24 @@
 {% for table in result.tables %}
 <div class="d-flex justify-content-between align-items-center mt-4 mb-2">
   <h2 class="h6 mb-0">{{ table.title }}</h2>
-  <a class="btn btn-outline-success btn-sm" href="{% url 'report_csv' spec.slug %}?{{ query }}{% if query %}&amp;{% endif %}table={{ forloop.counter0 }}">Download CSV</a>
+  <span class="d-flex gap-2">
+    <a class="btn btn-outline-success btn-sm" href="{% url 'report_csv' spec.slug %}?{{ query }}{% if query %}&amp;{% endif %}table={{ forloop.counter0 }}">Download CSV</a>
+    {% if result.tables|length > 1 %}<a class="btn btn-outline-danger btn-sm" href="{% url 'report_pdf' spec.slug %}?{{ query }}{% if query %}&amp;{% endif %}table={{ forloop.counter0 }}">PDF of this table</a>{% endif %}
+  </span>
 </div>
 {% if table.note %}<p class="text-muted small mb-2">{{ table.note }}</p>{% endif %}
 {% if table.rows %}
 <div class="table-responsive">
   <table class="table table-sm table-hover align-middle bg-white border">
     <thead class="table-light">
-      <tr>{% for col in table.columns %}<th{% if col.kind == "days" or col.kind == "int" %} class="text-end"{% endif %}>{{ col.label }}</th>{% endfor %}</tr>
+      <tr>{% for col in table.columns %}<th{% if col.numeric %} class="text-end"{% endif %}>{{ col.label }}</th>{% endfor %}</tr>
     </thead>
     <tbody>
     {% for row in table.shown %}
       <tr>
       {% for col in table.columns %}
         {% cell row col as text %}
-        <td{% if col.kind == "days" or col.kind == "int" %} class="text-end"{% endif %}>{% if col.key == "check" and text == "Mismatch" %}<span class="badge text-bg-danger">Mismatch</span>{% else %}{{ text }}{% endif %}</td>
+        <td{% if col.numeric %} class="text-end"{% endif %}>{% if col.key == "check" and text == "Mismatch" %}<span class="badge text-bg-danger">Mismatch</span>{% else %}{{ text }}{% endif %}</td>
       {% endfor %}
       </tr>
     {% endfor %}
@@ -61,7 +70,7 @@
       <tr>
       {% for col in table.columns %}
         {% total_cell table col as total %}
-        <td{% if col.kind == "days" or col.kind == "int" %} class="text-end"{% endif %}>{% if forloop.first %}Total{% else %}{{ total }}{% endif %}</td>
+        <td{% if col.numeric %} class="text-end"{% endif %}>{% if forloop.first %}Total{% else %}{{ total }}{% endif %}</td>
       {% endfor %}
       </tr>
     </tfoot>

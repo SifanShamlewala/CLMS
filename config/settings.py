@@ -179,3 +179,7 @@ PASSWORD_RESET_TIMEOUT = 60 * 60
 # Reset and welcome emails are sent from a background thread so the page answers equally fast whether
 # or not the address is registered. Tests send them inline so they can read the mailbox.
 PASSWORD_MAIL_IN_BACKGROUND = not TESTING
+
+# Printed at the top of every PDF report (changes request 7).
+INSTITUTE_NAME = os.environ.get("VSCLMS_INSTITUTE_NAME", "College Leave Management System")
+INSTITUTE_ADDRESS = os.environ.get("VSCLMS_INSTITUTE_ADDRESS", "")

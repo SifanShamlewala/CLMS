@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load static %}
 {% block title %}Dashboard | VSCLMS{% endblock %}
 {% block content %}
 <div class="vs-greeting">
@@ -10,6 +11,7 @@
 {% else %}
   <div class="alert alert-warning" role="alert">Your account has no staff profile yet. Ask the administrator to set one up.</div>
 {% endif %}
+{% if analytics %}<p class="small mb-0"><a href="#analytics">Jump to the analytics and charts</a></p>{% endif %}
 </div>
 
 {% if profile %}
@@ -88,4 +90,10 @@
   <a class="list-group-item list-group-item-action" href="{% url 'audit_list' %}">Audit log</a>
 </div>
 {% endif %}
+
+{% include "partials/analytics.html" %}
 {% endblock %}
+{% block scripts %}{% if analytics %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+<script src="{% static 'core/analytics.js' %}"></script>
+{% endif %}{% endblock %}

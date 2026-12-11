@@ -19,7 +19,8 @@ class ScopeKindTests(ReportTestCase):
 
     def test_staff_member_may_open_only_the_staff_summary(self):
         scope = sc.ReportScope(self.asha.user)
-        self.assertEqual(scope.allowed_reports(), (sc.STAFF_SUMMARY,))
+        self.assertEqual(scope.allowed_reports(), sc.SELF_REPORTS)
+        self.assertIn(sc.STAFF_SUMMARY, sc.SELF_REPORTS)
         self.assertTrue(scope.can_see(sc.STAFF_SUMMARY))
         for slug in (sc.DEPARTMENT_USAGE, sc.MONTHLY, sc.LWP, sc.WORKLOAD):
             self.assertFalse(scope.can_see(slug))

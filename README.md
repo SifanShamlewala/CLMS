@@ -11,8 +11,7 @@ posting, with reports, notifications and a full audit trail.
 * Paid balance is deducted only at final approval, exactly once. Leave without pay (LWP) is never deducted.
   Not having enough balance never blocks an application: the days simply become LWP.
 * Past and future leave follow the same workflow. The Principal's own leave is approved automatically.
-* Built from the *VSCLMS Development Guide* (`docs/VSCLMS_Development_Guide.pdf`). Every choice the guide
-  left open is written down in `docs/DECISIONS.md`.
+
 
 Stakeholder rules this project follows: **no Django Admin** and **no Django forms library** (plain HTML forms,
 checked on the server). Django's built-in authentication, sessions and CSRF protection are used.
@@ -23,7 +22,11 @@ checked on the server). Django's built-in authentication, sessions and CSRF prot
 
 * Python 3.12 or newer
 * [`uv`](https://docs.astral.sh/uv/) for packages (`uv.lock` pins the exact versions, including Django 6.1)
+* **ReportLab** (PDF reports). If your `pyproject.toml` and `uv.lock` do not list it yet, run
+  `uv add reportlab` once. `requirements.txt` already includes it.
 * SQLite (built in).
+* A browser with internet access for the dashboards: charts use Chart.js and the layout uses Bootstrap, both
+  loaded from a CDN. Without internet the charts are empty, but each one has a "Show the numbers" table.
 
 ## 2. Install and run
 
@@ -69,12 +72,26 @@ The administrator signs in and uses the **Setup** screens (there is no Django Ad
 1. **Academic years**: create the year and **activate** it (only one year is active; leave must fall inside it).
 2. **Leave types** (for example CL, EL, ML, DL).
 3. **Departments** and **Designations**.
-4. **Staff**: create each person (login and profile together). Create the **Principal** and one **HOD per
-   department**. A department needs an active head before its staff can apply.
-5. **Balances**: set each person's allowance per leave type and year.
-6. **Holidays**: add them per academic year.
-7. **Policy**: weekly offs (Sunday is always off; Saturday counts as a working day unless you switch it off here),
+4. **Staff**: create each person one by one with the form, **or upload a CSV file** (`Setup > Staff > Import`). Create the
+   **Principal** and one **HOD per department**. A department needs an active head before its staff can apply.
+5. **Balances**: `Setup > Balances` lists every department's staff with each leave type (a person with no balance
+   shows 0). Set one balance with the form, or **upload a CSV file** of totals.
+6. **Holidays**: add them per academic year with the form, or tick dates on the **calendar** (`Setup > Holidays > Calendar`).
+7. **Timetable**: each teacher's weekly lectures (`Setup > Timetable`), by form or CSV. Needed for the lecture cover table.
+8. **Policy**: weekly offs (Sunday is always off; Saturday counts as a working day unless you switch it off here),
    how a head's own leave is routed, whether reversal may include today, and so on.
+
+### CSV imports
+
+All three imports (staff, balances, timetable) work the same way: **upload, check, confirm**.
+
+* The file is checked first and every row is shown in a table with its own errors (row number and reason).
+  Nothing is saved until you confirm, and if any row has a problem **nothing** is applied.
+* Files must be UTF-8 CSV (in Excel: *Save as CSV UTF-8*), comma separated, at most 1 MB. A template can be
+  downloaded on each import page; balances and the timetable can also be downloaded as CSV and uploaded again.
+* The rules of the single-person forms still apply to every row (one Principal, one head per department,
+  a balance can't go below what was used, no overlapping lectures, and so on), and every change is audited.
+* Staff: a blank password creates a random temporary one and emails a reset link, so the person needs an email address.
 
 ## 4. Who can do what
 
@@ -89,7 +106,12 @@ The administrator signs in and uses the **Setup** screens (there is no Django Ad
 | Hand approved cover over to another colleague | No | Own department, not own leave | Yes | Yes |
 | Setup, balances, holidays, policy | No | No | No | Yes |
 | Audit page | No | No | No | Yes |
-| Reports | Own summary | Own department | Whole institution | Whole institution |
+| Request a transfer of cover they accepted | Yes | Yes | Yes | No |
+| Decide a transfer request | No | Own department, never own leave | Yes, except own leave | Yes |
+| Reports | Own leave, balance, holidays | Own department | Whole institution | Whole institution |
+| Dashboard analytics | Own figures | Own department | Whole institution | Whole institution |
+| Email history | No | No | No | Yes |
+| Change own password | Yes | Yes | Yes | Yes |
 
 All of this is enforced on the server in every view and service. Hiding a link is never the protection.
 
@@ -131,14 +153,18 @@ APPROVED  --Principal reverses future days--> those days REVERSED (paid part res
 
 | Address | What it is |
 |---|---|
-| `/` | Dashboard: decisions waiting, balances, upcoming leave, cover asked of you, recent alerts |
+| `/` | Dashboard: decisions waiting, balances, upcoming leave, cover asked of you, recent alerts, then **analytics** (KPI cards, charts, tables, filters) for your role |
 | `/leaves/apply/` | Apply (form, then a day-by-day preview, then submit) |
 | `/leaves/mine/` | My leaves and balances |
 | `/leaves/<id>/` | One leave: days, paid/LWP split, cover, history, and the actions you may take |
 | `/workload/` | Workload inbox: cover asked of you, accept or reject |
 | `/hod/`, `/principal/` | Review queues (the Principal's shows the balance effect of approving) |
-| `/reports/` | Reports (see below) |
+| `/transfers/` | Transfer requests waiting for a decision (heads, Principal, administrator) |
+| `/reports/` | Reports, grouped by category, each as a page, CSV and PDF (see below) |
 | `/notifications/` | In-app alerts |
+| `/notifications/emails/` | Email history: sent, failed, skipped, with filters and "send again" (administrator only) |
+| `/account/password/` | Change your password (also in the sidebar footer) |
+| `/forgot-password/` | Reset a forgotten password by email (link on the login page) |
 | `/audit/` | Audit trail (administrator only) |
 | `/setup/...` | Years, holidays, departments, designations, leave types, staff, balances, policy |
 
@@ -149,15 +175,62 @@ APPROVED  --Principal reverses future days--> those days REVERSED (paid part res
 * **Locking**: accepted cover can't be rejected or cancelled by the colleague or the applicant; cover on an approved leave is locked. Both rules are enforced in the services, not only on the screens.
 * **Transfer requests**: the covering colleague asks (inbox > Request transfer) for today or a later lecture; the applicant's head, the Principal or the administrator decides (Transfer requests in the sidebar); the new colleague then accepts.
 
+### Passwords
+
+* **Change password** (sidebar footer): current password, new password twice, strength checked, you stay signed in.
+* **Forgot password** (login page): enter the registered email. The reply is always the same, so nobody can find
+  out which addresses exist. A reset link goes to an active account with that email; it works **once** and for
+  **one hour**. In development the link is printed in the console. Two accounts sharing an email get no link
+  (email addresses must be unique when staff are created or edited).
+
+### Dashboards (analytics)
+
+The dashboard (`/`) keeps its panels (decisions, balances, upcoming leave, cover asked of you, alerts) and adds
+an **Analytics** section below them with KPI cards, charts, tables and filters (academic year, leave type,
+department, from and to month). Every figure comes from the same code as the reports, so a dashboard and its
+report always agree, and a person only sees what their role may read.
+
+* **Administrator**: staff and staff by department, applications and approved/pending/rejected, monthly and yearly
+  statistics, department-wise analysis, staff-wise utilisation, available balances, workload distribution, cover
+  waiting for an answer, transfer requests, holiday overview.
+* **Principal**: the same institution view with the approval queue, department statistics, leave trend,
+  workload by department, **workload conflicts and open arrangements**, staff who apply most often, monthly and yearly summaries.
+* **Head of department**: the Principal's view limited to the department (workload by person instead of by department).
+* **Staff**: my applications, available and used balance, status split, upcoming holidays, my cover duties and their
+  status, my transfer requests, my upcoming coverage schedule.
+
+A *workload conflict* is: a colleague covering on a day they are on leave; a colleague covering two overlapping
+things on one date; or a leave starting within a week that still has lectures without an accepted colleague.
+
 ## 7. Reports
 
-Five reports at `/reports/`, each with filters and a CSV download:
+Thirty reports at `/reports/`, in nine categories. Every report has filters (academic year, department, staff
+member, leave type, leave status or cover status, date range, where they make sense), a **CSV** download (for Excel)
+and a **PDF** download. Both follow the filters you chose, and a wrong filter value is refused, never ignored.
 
-1. Staff leave summary (balance next to the day figures, with a "paid equals used" check)
-2. Department usage and applications still waiting
-3. Monthly leave (grouped by the date of each day)
-4. Leave without pay by person and day
-5. Workload distribution, including transfer history
+| Category | Reports |
+|---|---|
+| Staff | Staff list; department-wise staff list; staff details |
+| Leave | Staff leave summary; monthly leave; leave without pay; all, approved, rejected and pending applications |
+| Leave balance | Staff-wise balance; department-wise balance; leave utilisation |
+| Department | Department usage; department-wise leave summary; department-wise staff statistics |
+| Workload | Workload distribution; staff-wise workload; department-wise workload |
+| Coverage | Lecture coverage details; colleague-wise coverage; pending coverage |
+| Transfer | Workload transfer history; pending transfer requests |
+| Holiday | Holiday list; monthly holiday calendar |
+| Analytical | Monthly trends; yearly trends; leave pattern analysis; workload analysis |
+
+Staff members can open only the reports about their own leave and balance and the holidays; heads see their
+department; the Principal and the administrator see everything. AI/ML reports are not part of this system.
+
+**PDF files** are landscape A4 with the institute name and address, the report title, the filters used, the date
+range, the date it was made and by whom, a table whose header repeats on every page, and "Page x of y".
+Set the name and address with the environment variables `VSCLMS_INSTITUTE_NAME` and `VSCLMS_INSTITUTE_ADDRESS`.
+If DejaVu Sans or Arial is installed on the server it is used for the text, so accented names print correctly.
+
+*Workload analysis* marks a person **heavy** when their weekly hours (timetable plus accepted cover) are more than
+25 % above the average, and **light** when more than 25 % below. It is a plain count of hours to help planning,
+not a prediction, and nothing in the system approves or rejects leave automatically.
 
 Every day figure is added up from `LeaveDay` records and each column has one meaning:
 **requested = pending + approved + reversed + rejected/cancelled**, and **approved = paid + without pay**.
@@ -171,7 +244,14 @@ correctly), and text that a spreadsheet could run as a formula is neutralised.
 * In-app alerts are written in the same transaction. Emails are sent **after the transaction commits**; a failed
   email is recorded on the alert and never undoes a decision.
 * In development emails go to the console. To send real mail, set a real mailer in `MAILERS` in
-  `config/settings.py` and make sure people have email addresses.
+  `config/settings.py` (for example Django's SMTP backend with host, port, user and password taken from
+  environment variables) and make sure people have email addresses.
+* Emails are sent for: leave submitted, approved or rejected (also to the Principal and administrators), cover
+  asked, accepted or rejected, cover complete, transfer requested, approved or rejected, balance changed, and
+  cover conflicts. Each has a clear subject, the person, the dates, the lecture details, the current status and
+  what to do next, as text and simple HTML.
+* **Email history** (administrator, `/notifications/emails/`): every email with recipient, subject, kind, status
+  (sent, failed, skipped), time and error text, filters, and **Send again** for one failed email or for all of them.
 
 ## 9. Configuration
 
@@ -181,6 +261,8 @@ correctly), and text that a spreadsheet could run as a formula is neutralised.
 | `DJANGO_DEBUG` | `1` | Set to `0` outside development |
 | `DJANGO_DEFAULT_FROM_EMAIL` | `VSCLMS <no-reply@localhost>` | Sender of emails |
 | `VSCLMS_SITE_URL` | `http://127.0.0.1:8000` | Used for links inside emails |
+| `VSCLMS_INSTITUTE_NAME` | `College Leave Management System` | Printed at the top of every PDF report |
+| `VSCLMS_INSTITUTE_ADDRESS` | (empty) | Printed under the name on PDF reports |
 
 `ALLOWED_HOSTS`, the database and `MAILERS` are set in `config/settings.py`. Time zone is `Asia/Kolkata`.
 
@@ -191,9 +273,12 @@ uv run python manage.py test
 uv run python manage.py test --parallel 4     # faster
 ```
 
-The suite has **1241 tests** and takes well under a minute. It covers the rules, permissions for every role,
+The suite has **1903 tests** and takes about a minute. It covers the rules, permissions for every role,
 every status transition, the day engine, final approval and reversal (including retries), cover, edit, delete,
-transfer, notifications, the audit trail and the reports (figures counted by hand). The repository also has a
+transfer, the timetable and the lecture cover table, transfer requests and the cover lock, the CSV imports,
+passwords, notifications and the email history, the audit trail, the thirty reports and their PDF files (figures
+counted by hand), and the dashboards, including one test that takes a single leave through every stage and
+checks that reports and dashboards follow each change. The repository also has a
 test that fails if the Django Admin or Django forms library is ever imported.
 
 
@@ -214,7 +299,7 @@ accounts/    users, staff profiles, departments, designations, login, dashboard
 academics/   academic years, holidays, leave types, policy
 leaves/      leave models, day engine, apply, workload, approvals, final approval, cancel,
              edit and delete, reversal, transfer, holiday adjustment, notifications, dashboard
-reports/     the five reports and CSV export
+reports/     the thirty reports (services.py, more.py), CSV and PDF export, scope rules, dashboard analytics
 templates/   all pages (Bootstrap 5)
 docs/        guide, decisions (DECISIONS.md), diagrams, handoff notes
 ```
@@ -224,5 +309,4 @@ Business rules live in `services`-style modules (for example `leaves/final_appro
 
 ## 14. More documentation
 
-* `docs/DECISIONS.md`: every rule the guide left open and the choice made (D7 to D64, and the G items).
-* `docs/VSCLMS_Development_Guide.pdf`: the original requirements.
+* `docs/DECISIONS.md`: every rule the guide left open and the choice made (D7 to D100, and the G items).

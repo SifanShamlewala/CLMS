@@ -1,0 +1,82 @@
+{% if analytics %}
+<section id="analytics" class="vs-analytics">
+  <div class="d-flex flex-wrap justify-content-between align-items-end gap-2 mt-4 mb-2">
+    <div>
+      <h2 class="vs-section-title mb-0">Analytics</h2>
+      <p class="text-muted small mb-0">Figures for {{ analytics.scope_label }}{% if analytics.year %}, academic year {{ analytics.year.name }}{% endif %}. They come from the same data as the reports.</p>
+    </div>
+    <a class="btn btn-outline-secondary btn-sm" href="{% url 'report_index' %}">All reports</a>
+  </div>
+
+  {% if analytics.errors %}
+  <div class="alert alert-warning py-2" role="alert">{% for message in analytics.errors.values %}{{ message }} {% endfor %}The default was used instead.</div>
+  {% endif %}
+
+  <form method="get" action="{% url 'dashboard' %}#analytics" class="card card-body vs-panel mb-3">
+    <div class="row g-2 align-items-end">
+      <div class="col-6 col-md-2">{% include "partials/select.html" with name="year" label="Academic year" options=analytics.year_options values=analytics.values errors=None %}</div>
+      <div class="col-6 col-md-2">{% include "partials/select.html" with name="leave_type" label="Leave type" options=analytics.type_options blank="All types" values=analytics.values errors=None %}</div>
+      {% if analytics.department_options %}
+      <div class="col-6 col-md-2">{% include "partials/select.html" with name="department" label="Department" options=analytics.department_options blank="All departments" values=analytics.values errors=None %}</div>
+      {% endif %}
+      <div class="col-6 col-md-2">{% include "partials/select.html" with name="month_from" label="From month" options=analytics.month_options blank="Year start" values=analytics.values errors=None %}</div>
+      <div class="col-6 col-md-2">{% include "partials/select.html" with name="month_to" label="To month" options=analytics.month_options blank="Year end" values=analytics.values errors=None %}</div>
+      <div class="col-12 col-md-2 mb-3 d-flex gap-2">
+        <button class="btn btn-primary flex-grow-1" type="submit">Apply</button>
+        {% if analytics.is_filtered %}<a class="btn btn-outline-secondary" href="{% url 'dashboard' %}#analytics">Reset</a>{% endif %}
+      </div>
+    </div>
+  </form>
+
+  <div class="row g-3 mb-3">
+    {% for k in analytics.kpis %}
+    <div class="col-6 col-md-4 col-xl-3">
+      <{% if k.url %}a href="{{ k.url }}"{% else %}div{% endif %} class="vs-kpi vs-kpi-{{ k.tone }}">
+        <span class="vs-kpi-label">{{ k.label }}</span>
+        <span class="vs-kpi-value">{{ k.value }}</span>
+        <span class="vs-kpi-note">{{ k.note }}</span>
+      </{% if k.url %}a{% else %}div{% endif %}>
+    </div>
+    {% endfor %}
+  </div>
+
+  <div class="row g-3 mb-3">
+    {% for c in analytics.charts %}
+    <div class="col-12 {% if c.wide %}col-xl-12{% else %}col-xl-6{% endif %}">
+      <div class="card h-100 vs-panel"><div class="card-body">
+        <h3 class="vs-panel-title">{{ c.title }}</h3>
+        {% if c.labels %}
+        <div class="vs-chart-box"><canvas id="chart-{{ c.id }}" role="img" aria-label="{{ c.title }}"></canvas></div>
+        <details class="mt-2 small">
+          <summary>Show the numbers</summary>
+          <div class="table-responsive"><table class="table table-sm mb-0">
+            <thead><tr><th></th>{% for h in c.headers %}<th class="text-end">{{ h }}</th>{% endfor %}</tr></thead>
+            <tbody>{% for row in c.rows %}<tr>{% for cell in row %}<td{% if not forloop.first %} class="text-end"{% endif %}>{{ cell }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+          </table></div>
+        </details>
+        {% else %}<p class="text-muted small mb-0">No data for these choices.</p>{% endif %}
+      </div></div>
+    </div>
+    {% endfor %}
+  </div>
+
+  <div class="row g-3 mb-3">
+    {% for t in analytics.tables %}
+    <div class="col-12 {% if t.columns|length > 5 %}col-xl-12{% else %}col-xl-6{% endif %}">
+      <div class="card h-100 vs-panel"><div class="card-body">
+        <h3 class="vs-panel-title">{{ t.title }}</h3>
+        {% if t.rows %}
+        <div class="table-responsive"><table class="table table-sm align-middle mb-1">
+          <thead><tr>{% for col in t.columns %}<th>{{ col }}</th>{% endfor %}</tr></thead>
+          <tbody>{% for row in t.rows %}<tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+        </table></div>
+        {% else %}<p class="text-muted small mb-1">Nothing to show.</p>{% endif %}
+        {% if t.note %}<p class="text-muted small mb-1">{{ t.note }}</p>{% endif %}
+        {% if t.url %}<a class="small" href="{{ t.url }}">Open the full list</a>{% endif %}
+      </div></div>
+    </div>
+    {% endfor %}
+  </div>
+  {{ analytics.charts|json_script:"vs-charts" }}
+</section>
+{% endif %}

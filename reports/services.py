@@ -78,6 +78,10 @@ class Column:
     label: str
     kind: str = "text"
 
+    @property
+    def numeric(self):
+        return self.kind in ("days", "int", "pct", "hours")
+
 
 @dataclass
 class Table:
@@ -106,6 +110,7 @@ class Filters:
     leave_type: object = None
     department: object = None
     status: str = ""
+    staff: object = None
     date_from: datetime.date = None
     date_to: datetime.date = None
 
@@ -116,6 +121,9 @@ class Spec:
     title: str
     summary: str
     fields: tuple
+    category: str = "Leave Reports"
+    status_options: tuple = ()      # (value, label) choices of the "status" filter, when the report has one
+    status_label: str = "Status"
 
 
 def _measure_columns():
@@ -161,13 +169,19 @@ def parse_filters(scope, params, slug):
         except DomainError as exc:
             errors.update(exc.errors)
 
+    if "staff" in spec.fields and (params.get("staff") or "").strip():
+        try:
+            f.staff = parse_object(scope.profiles(), params.get("staff"), "staff", "staff member")
+        except DomainError as exc:
+            errors.update(exc.errors)
+
     if "status" in spec.fields:
         if slug == scopes.LWP:
             f.status = params.get("status", DayStatus.APPROVED).strip()
             allowed = {value for value, _ in LWP_STATUS_OPTIONS}
         else:
             f.status = (params.get("status") or "").strip()
-            allowed = {value for value, _ in WORKLOAD_STATUS_OPTIONS}
+            allowed = {value for value, _ in (spec.status_options or WORKLOAD_STATUS_OPTIONS)}
         if f.status and f.status not in allowed:
             errors["status"] = "Choose a valid status."
             f.status = DayStatus.APPROVED if slug == scopes.LWP else ""
@@ -194,6 +208,10 @@ def _day_rows(scope, f):
         rows = rows.filter(leave__leave_type=f.leave_type)
     if f.department:
         rows = rows.filter(staff__department=f.department)
+    if f.date_from:
+        rows = rows.filter(date__gte=f.date_from)
+    if f.date_to:
+        rows = rows.filter(date__lte=f.date_to)
     return rows
 
 
@@ -454,3 +472,10 @@ def build(slug, scope, filters):
     if slug not in BUILDERS:
         raise KeyError(slug)
     return BUILDERS[slug](scope, filters)
+
+
+# Changes request 7: the other reports live in ``more.py`` and register themselves here.
+from . import more  # noqa: E402  (needs the classes above)
+
+if hasattr(more, "register"):  # false only when ``more`` was imported first and is still loading
+    more.register(REPORTS, BUILDERS)

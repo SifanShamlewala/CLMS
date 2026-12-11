@@ -37,10 +37,11 @@ class AccessMatrixTests(ReportTestCase):
         self.assertIn("EMP-dev", page)
         self.assertIn("EMP-asha", page)
 
-    def test_staff_member_opens_only_the_staff_summary(self):
-        self.assertEqual(self.get("/reports/staff-summary/", self.asha).status_code, 200)
-        for slug in ALL_SLUGS[1:]:
-            self.assertEqual(self.get(f"/reports/{slug}/", self.asha).status_code, 403, slug)
+    def test_staff_member_opens_only_the_reports_about_their_own_leave_and_public_facts(self):
+        # Changes request 7: a staff member also reads their own leave, balance and the holidays.
+        for slug in ALL_SLUGS:
+            wanted = 200 if slug in sc.SELF_REPORTS else 403
+            self.assertEqual(self.get(f"/reports/{slug}/", self.asha).status_code, wanted, slug)
 
     def test_a_login_without_a_profile_is_refused_everywhere(self):
         user = get_user_model().objects.create_user("plain", password=PASSWORD)
@@ -81,9 +82,8 @@ class PageContentTests(ReportTestCase):
 
     def test_index_lists_what_each_role_may_open(self):
         staff = self.page("/reports/", self.asha)
-        self.assertIn("/reports/staff-summary/", staff)
-        for slug in ALL_SLUGS[1:]:
-            self.assertNotIn(f"/reports/{slug}/", staff)
+        for slug in ALL_SLUGS:
+            self.assertEqual(f"/reports/{slug}/" in staff, slug in sc.SELF_REPORTS, slug)
         principal = self.page("/reports/")
         for slug in ALL_SLUGS:
             self.assertIn(f"/reports/{slug}/", principal)

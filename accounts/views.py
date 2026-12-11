@@ -35,8 +35,11 @@ def _safe_next(request):
 @login_required
 def dashboard_view(request):
     from leaves.dashboard import build  # the leaves app depends on this one, so import it late
+    from reports import analytics
 
-    return render(request, "accounts/dashboard.html", build(request.user))
+    context = build(request.user)
+    context["analytics"] = analytics.build(request.user, request.GET)
+    return render(request, "accounts/dashboard.html", context)
 
 
 @require_http_methods(["GET", "POST"])

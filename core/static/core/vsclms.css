@@ -281,3 +281,15 @@ form.card.card-body { padding: 1.4rem; }
 
 /* the year switcher used the default Bootstrap blue */
 .nav-pills { --bs-nav-pills-link-active-bg: var(--vs-teal); }
+
+/* analytical dashboards (changes request 5) */
+.vs-kpi { display: flex; flex-direction: column; height: 100%; padding: .8rem 1rem; border-radius: 8px; background: #fff; border: 1px solid var(--vs-line); border-left: 4px solid var(--vs-teal); text-decoration: none; color: inherit; }
+a.vs-kpi:hover { box-shadow: 0 2px 8px rgba(23,112,122,.15); }
+.vs-kpi-label { font-size: .78rem; color: var(--vs-muted); text-transform: uppercase; letter-spacing: .03em; }
+.vs-kpi-value { font-size: 1.7rem; font-weight: 600; line-height: 1.2; }
+.vs-kpi-note { font-size: .78rem; color: var(--vs-muted); }
+.vs-kpi-green { border-left-color: #3f8f5a; }
+.vs-kpi-amber { border-left-color: var(--vs-amber); }
+.vs-kpi-red { border-left-color: #c0504d; }
+.vs-kpi-slate { border-left-color: #6a7f8a; }
+.vs-chart-box { position: relative; height: 260px; }
